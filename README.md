@@ -8,7 +8,7 @@ Successor to [`@getpipher/omp-statusline`](https://github.com/getpipher/omp-stat
 (frozen at v0.8.12): the same information set, delivered natively in Tern
 chrome. The same snapshot also feeds a thin omp renderer
 (`packages/omp-renderer`, npm `@getpipher/agent-statusline`) that keeps the
-six-row block rendering inside the omp TUI.
+status block rendering inside the omp TUI.
 
 ## Install
 
@@ -22,7 +22,7 @@ tern plugin install github.com/getpipher/agent-statusline
 | --- | --- |
 | Status bar | one rotating segment (5 s cadence): clock · next prayer · `DAY $…` money · active-provider quota — click opens the Status Panel |
 | Quota meter widget (opt-in) | rolling-window usage bar, hover card with every quota window, money windows and next prayer |
-| Status panel (click a segment / `ctrl+shift+s`) | info header (weekday/clock, Hijri + Gregorian, city), five prayers, money windows (REPO/DAY/7DAY/30DAY), quota windows with pace + reset, versions footer |
+| Status panel (click a segment / `ctrl+shift+s`) | info header (weekday/clock, Hijri + Gregorian, city), five prayers, money windows (REPO/DAY/7DAY/30DAY), quota windows with pace + reset, Codex subscription details when available, versions footer |
 
 Data is read-only side effects of your own machine and accounts:
 
@@ -31,14 +31,14 @@ Data is read-only side effects of your own machine and accounts:
   can take several minutes on large session trees; last-known totals seed
   the fresh snapshot across the gap (age-guarded at 6 h). Quota and deen
   land within seconds.
-- **Quota windows** — z.ai quota API and OpenCode Go usage API, polled on a
-  3 min default cadence (fail-soft; last good values are kept).
+- **Quota windows** — z.ai and OpenCode Go usage APIs and Codex subscription
+  usage through the local CLI, polled on a 3 min default cadence.
 - **Deen** — prayer times + Hijri date from Aladhan for your city,
   cached per city-day.
 
 ## API keys
 
-Quota rows render only for providers with a resolvable key — missing keys
+z.ai and OpenCode Go quota rows render only with a resolvable key — missing keys
 shorten the row, they never render placeholders.
 
 1. **Palette:** `Set Keys` (both providers) or `Set OpenCode Go Key` (one prompt,
@@ -55,6 +55,16 @@ Resolution ladder: kv → keys file → environment → z.ai auth.json. The keys
 file exists because tern.kv writes from the window half have not been observed
 reaching the host's persisted store; the host re-resolves keys every poll cycle.
 
+## Codex subscription
+
+Install `node` and `codex` on Tern’s PATH and sign in to Codex with your
+ChatGPT account using the official CLI. No key is needed in Agent Statusline.
+API-key Codex sessions do not provide subscription quotas.
+
+Quotas appear on Codex panes and in the Status Panel. Only the expanded
+panel displays the plan, credit balance and earned resets when available.
+Codex data older than six minutes is hidden, even when Tern is not running.
+
 ## Commands
 
 | Command | Keys | Action |
@@ -70,7 +80,7 @@ reaching the host's persisted store; the host re-resolves keys every poll cycle.
 `packages/omp-renderer` (npm `@getpipher/agent-statusline`) is an omp
 extension with zero data logic: it reads this plugin's snapshot file
 (`<state>/plugin-data/agent-statusline/kv.json`) and renders the classic
-six-row block below the omp composer. Install it in omp with:
+status block below the omp composer. Install it in omp with:
 
 ```sh
 omp plugin install @getpipher/agent-statusline
