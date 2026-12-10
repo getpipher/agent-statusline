@@ -13,25 +13,29 @@
 -- key-bearing providers.
 local format = require("./lib/format")
 local windows = require("./lib/windows")
+local codex = require("./lib/quota_codex")
 local keysStore = require("./lib/keys")
 local bridge = require("./lib/bridge")
 
-type AslWindow = { label: string, usagePct: number, elapsedPct: number, paceOverSec: number, resetMs: number }
+type AslWindow = { label: string, usagePct: number, elapsedPct: number, paceOverSec: number, resetMs: number, durationMs: number? }
 
 -- ── prebuilt chrome pieces (written by timer callbacks, read by formatters)
 local segPrayer: any? = nil
 local segMoneyRest: { any } = tern.json.array({})
 local segZaiSlots: { any } = tern.json.array({})
 local segOpenSlots: { any } = tern.json.array({})
+local segCodexSlots: { any } = tern.json.array({})
 local widgetMoneyRest: { any } = tern.json.array({})
 local widgetZaiRows: { any } = tern.json.array({})
 local widgetOpenRows: { any } = tern.json.array({})
+local widgetCodexRows: { any } = tern.json.array({})
 local widgetPrayerRow: any? = nil
 local widgetZaiBar: any? = nil -- { value, text }
 local widgetOpenBar: any? = nil
+local widgetCodexBar: any? = nil
 local widgetDigest: string? = nil
 local snapshot: any = nil
--- pane id → provider gate ("zai" | "opencode"); missing = show all key-bearing
+-- Pane id → provider gate; missing = show all available providers.
 local providerByPane: { [number]: string } = {}
 
 -- Which candidate the status bar shows: advanced one notch per 5 s watcher
@@ -83,6 +87,10 @@ local function gateFromAgents(cx: any)
 					map[a.pane] = "opencode"
 				elseif provider:find("zai", 1, true) ~= nil then
 					map[a.pane] = "zai"
+				elseif provider == "openai-codex" or provider == "codex" then
+					map[a.pane] = "codex"
+				elseif provider == "openai" then
+					map[a.pane] = "openai" -- API-key panes have no subscription quota
 				end
 			elseif m:find("zai", 1, true) ~= nil or m:find("glm", 1, true) ~= nil then
 				map[a.pane] = "zai"
@@ -97,6 +105,10 @@ end
 local function gateAllowed(paneId: number?, provider: string): boolean
 	local gate = if paneId ~= nil then providerByPane[paneId] else nil
 	return gate == nil or gate == provider
+end
+
+local function codexAllowed(paneId: number?): boolean
+	return snapshot ~= nil and gateAllowed(paneId, "codex") and codex.fresh(snapshot.codex, epochMs())
 end
 
 -- ── rebuild (timer callbacks only) ──────────────────────────────────────
@@ -343,6 +355,10 @@ local function rebuild()
 	widgetOpenRows = windowRowsFrom("opencode", snapshot.opencode, now)
 	widgetZaiBar = barFrom(snapshot.zai)
 	widgetOpenBar = barFrom(snapshot.opencode)
+	local codexData = if codex.fresh(snapshot.codex, now) then snapshot.codex else nil
+	segCodexSlots = quotaSlots("cx", codexData)
+	widgetCodexRows = windowRowsFrom("codex", codexData, now)
+	widgetCodexBar = barFrom(codexData)
 
 	local digest: { string } = {}
 	if type(m) == "table" and type(m.day) == "table" and type(m.day.usd) == "number" then
@@ -379,6 +395,11 @@ local function statusCandidates(pane: any?): { any }
 			candidates[#candidates + 1] = s
 		end
 	end
+	if codexAllowed(pid) then
+		for _, s in segCodexSlots do
+			candidates[#candidates + 1] = s
+		end
+	end
 	return candidates
 end
 
@@ -402,6 +423,11 @@ local function quotaWidgetRows(pane: any?): { any }
 			rows[#rows + 1] = r
 		end
 	end
+	if codexAllowed(pid) then
+		for _, r in widgetCodexRows do
+			rows[#rows + 1] = r
+		end
+	end
 	if widgetPrayerRow then
 		rows[#rows + 1] = widgetPrayerRow
 	end
@@ -420,6 +446,8 @@ local function quotaWidgetBar(pane: any?): any?
 		return widgetZaiBar
 	elseif gateAllowed(pid, "opencode") and widgetOpenBar then
 		return widgetOpenBar
+	elseif widgetCodexBar and codexAllowed(pid) then
+		return widgetCodexBar
 	end
 	return nil
 end

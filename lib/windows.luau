@@ -56,7 +56,11 @@ end
 
 -- Window length for a stored quota window (label ↔ length, like the pollers:
 -- "5hrs" → 5h, "7DAY" → week, else the MONTH anniversary window).
-function M.lenFor(w: { label: string, resetMs: number }): number
+function M.lenFor(w: { label: string, resetMs: number, durationMs: number? }): number
+	local durationMs = w.durationMs
+	if durationMs ~= nil and durationMs > 0 and durationMs < math.huge then
+		return durationMs
+	end
 	if w.label == "5hrs" then
 		return FIVE_HOUR_MS
 	elseif w.label == "7DAY" then

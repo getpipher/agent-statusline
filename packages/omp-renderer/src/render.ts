@@ -3,13 +3,14 @@
 // src/index.ts renderers (infoLine/prayerLine/moneyLine/windowSeg/versionLine)
 // against the Tern plugin's snapshot shape instead of live omp state.
 //
-// Six rows, in order, each omitted when its data is absent — never placeholders:
+// Row kinds, in order, each omitted when its data is absent — never placeholders:
 //   1 info     󰥔 Thu 10:00 · 1 Jumādá al-ūlá 1448 (19 Nov 2026) · Jakarta [· stale Xm]
 //   2 prayers  󰣎 Fajr 04:15 ✓ · … · Asr 15:07 (1h 20m) …   next green; escalateMinutes band → warning
 //   3 money    󰄬 REPO $68.36 (1.3B) · DAY $26.50 (4.0M) · 7DAY · 30DAY
 //   4 zai      󰚯 zai 5hrs 16%/26% (30m under · 3h 42m · 13:42)      provider-gated
 //   5 opencode 󰚯 opencode 5hrs/7DAY/MONTH …                        provider-gated
-//   6 versions 󰚦 omp 18.22.1 · asl 0.1.0 · tern 0.9.28             omitted when all unknown
+//   6 codex    󰚯 codex 5hrs/7DAY …                                provider-gated
+//   7 versions 󰚦 omp 18.22.1 · asl 0.1.0 · tern 0.9.28             omitted when all unknown
 import { formatReset, formatResetAbs, formatWeekday } from "./format.ts";
 import type { AccentFn, SessionAccentInputs } from "./accent.ts";
 import type { AslDeen, AslMoney, AslMoneyWindow, AslProvider, AslSnapshot, AslWindow } from "./read.ts";
@@ -92,6 +93,7 @@ function providerLines(theme: SlTheme, providerLabel: string, data: AslProvider,
 }
 
 const STALE_AFTER_MS = 5 * 60_000;
+const CODEX_MAX_AGE_MS = 6 * 60_000;
 
 // `updatedMs` older than 5 min → minutes count for the info-row chip; null = fresh.
 export function staleMinutes(snap: AslSnapshot, now: number): number | null {
@@ -218,6 +220,11 @@ export function renderRows(snap: AslSnapshot, env: RenderEnv): string[] {
   }
   if (snap.opencode && snap.opencode.windows.length > 0 && opencodeRelevant(env.provider)) {
     lines.push(...providerLines(theme, "opencode", snap.opencode, now, accent));
+  }
+  const codex = snap.codex;
+  if (codex?.fetchedMs && codex.fetchedMs > 0 && codex.fetchedMs <= now && now - codex.fetchedMs <= CODEX_MAX_AGE_MS &&
+      (env.provider === undefined || env.provider === "openai-codex" || env.provider === "codex")) {
+    lines.push(...providerLines(theme, "codex", codex, now, accent));
   }
   if (env.stamp) {
     const version = versionLine(theme, env.stamp, accent);

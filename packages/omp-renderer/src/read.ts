@@ -66,6 +66,7 @@ export interface AslSnapshot {
   money?: AslMoney;
   zai?: AslProvider;
   opencode?: AslProvider;
+  codex?: AslProvider;
   deen?: AslDeen;
   errors?: { zai?: string | null; opencode?: string | null; deen?: string | null; money?: string | null };
   config?: { escalateMinutes?: number };
@@ -197,6 +198,8 @@ export function parseSnapshot(raw: string): AslSnapshot | null {
   if (zai) snap.zai = zai;
   const oc = provider((s as Record<string, unknown>).opencode);
   if (oc) snap.opencode = oc;
+  const codex = provider((s as Record<string, unknown>).codex);
+  if (codex) snap.codex = codex;
   const d = deen((s as Record<string, unknown>).deen);
   if (d) snap.deen = d;
   const cfg = (s as Record<string, unknown>).config;

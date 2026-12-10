@@ -187,6 +187,44 @@ test("provider gate: active provider hides the other provider's rows", () => {
   assert.equal(opencodeRelevant(undefined) && opencodeRelevant("opencode-go") && !opencodeRelevant("zai") && !opencodeRelevant("opencode-zen"), true);
 });
 
+const codexFixture = {
+  fetchedMs: NOW,
+  windows: [
+    { label: "5hrs", usagePct: 25, elapsedPct: 60, paceOverSec: -6300, resetMs: NOW + 7_200_000 },
+    { label: "7DAY", usagePct: 0, elapsedPct: 10, paceOverSec: -60480, resetMs: NOW + 544_320_000 },
+  ],
+  details: { planType: "plus", creditBalance: "12.5", resetCredits: 0 },
+};
+
+function codexRows(now: number, provider?: string): string[] {
+  const input = parseSnapshot(JSON.stringify({ "asl/snapshot": { ...snap, updatedMs: now, codex: codexFixture } }));
+  assert.ok(input);
+  return renderRows(input, { theme, now, provider }).filter((line) => line.includes(dim("codex")));
+}
+
+test("Codex renders both quota windows without billing details", () => {
+  for (const provider of ["openai-codex", "codex", undefined]) {
+    const rows = codexRows(NOW, provider);
+    assert.deepEqual(rows, [
+      windowRow("codex", `${acc("5hrs 25%/60%")}${dim(" (")}${ok("1h 45m under")}${sep}${dim("2h 0m")}${dim(" · 12:00")}${dim(")")}`),
+      windowRow("codex", `${acc("7DAY 0%/10%")}${dim(" (")}${ok("16h 48m under")}${sep}${dim("6d 7h")}${dim(" · Wed Nov 25 17:12")}${dim(")")}`),
+    ]);
+  }
+  const input = parseSnapshot(JSON.stringify({ "asl/snapshot": { ...snap, codex: codexFixture } }));
+  assert.ok(input?.codex);
+  assert.equal("details" in input.codex, false);
+});
+
+test("Codex quota does not render on API-key OpenAI or OpenCode Go", () => {
+  assert.deepEqual(codexRows(NOW, "openai"), []);
+  assert.deepEqual(codexRows(NOW, "opencode-go"), []);
+});
+
+test("Codex quota expires against its own timestamp, not the snapshot clock", () => {
+  assert.equal(codexRows(NOW + 360_000, "openai-codex").length, 2);
+  assert.deepEqual(codexRows(NOW + 360_001, "openai-codex"), []);
+});
+
 test("escalation band: next prayer inside escalateMinutes tints warning", () => {
   const soon = {
     ...snap,

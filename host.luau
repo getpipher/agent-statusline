@@ -8,6 +8,7 @@
 -- panel phase; the manifest's [[blocks]] table lands with it.
 local zai = require("./lib/quota_zai")
 local opencode = require("./lib/quota_opencode")
+local codex = require("./lib/quota_codex")
 local deen = require("./lib/deen")
 local money = require("./lib/money")
 local format = require("./lib/format")
@@ -41,11 +42,8 @@ local function mergeProvider(name: string, patch: any, err: string?)
 	end
 	if patch ~= nil then
 		snapshot[name] = patch
-		snapshot.errors[name] = nil
-	else
-		-- keep last good values; only the error marker moves
-		snapshot.errors[name] = err
 	end
+	snapshot.errors[name] = err
 	publish()
 end
 
@@ -91,6 +89,12 @@ end)
 opencode.start(function(part, err)
 	mergeProvider("opencode", part, err)
 end)
+codex.start(function(part, err)
+	if err and not codex.fresh(snapshot.codex, epochMs()) then
+		part = { windows = tern.json.array({}) }
+	end
+	mergeProvider("codex", part, err)
+end)
 deen.start(function(part, err)
 	mergeProvider("deen", part, err)
 end)
@@ -108,6 +112,7 @@ local function pollRefreshRequest()
 		lastRefreshHandled = v
 		zai.refresh()
 		opencode.refresh()
+		codex.refresh()
 		deen.refresh()
 		money.refresh()
 	end
@@ -224,7 +229,11 @@ local function panelWindows(snap: any, now: number): any?
 		{ id = "resets", head = "Resets" },
 	})
 	local rows: { any } = tern.json.array({})
-	local providers: { any } = { { "zai", snap.zai }, { "opencode", snap.opencode } }
+	local providers: { any } = {
+		{ "zai", snap.zai },
+		{ "opencode", snap.opencode },
+		{ "codex", if codex.fresh(snap.codex, now) then snap.codex else nil },
+	}
 	for _, pr in providers do
 		local label, data = pr[1], pr[2]
 		if type(data) == "table" and type(data.windows) == "table" then
@@ -249,6 +258,26 @@ local function panelWindows(snap: any, now: number): any?
 	return ui.card({ ui.span("Quota windows", "strong") }, { ui.table(cols, rows) })
 end
 
+local function panelCodex(snap: any, now: number): any?
+	if not codex.fresh(snap.codex, now) or type(snap.codex.details) ~= "table" then
+		return nil
+	end
+	local details = snap.codex.details
+	local fields: { any } = {
+		{ "Plan", details.planType },
+		{ "Credit balance", details.creditBalance },
+		{ "Earned resets", details.resetCredits },
+	}
+	local items: { any } = {}
+	for _, field in fields do
+		local value = field[2]
+		if type(value) == "string" or type(value) == "number" then
+			items[#items + 1] = { { ui.span(field[1], "") }, { ui.span(tostring(value), "") } }
+		end
+	end
+	return if #items > 0 then ui.card({ ui.span("Codex subscription", "strong") }, { ui.kv(items) }) else nil
+end
+
 local panelDef = {
 	init = function(_cx, _args, _saved)
 		return {}
@@ -271,6 +300,10 @@ local panelDef = {
 		local winCard = panelWindows(snap, now)
 		if winCard then
 			parts[#parts + 1] = winCard
+		end
+		local codexCard = panelCodex(snap, now)
+		if codexCard then
+			parts[#parts + 1] = codexCard
 		end
 		local footer = "asl " .. PLUGIN_VERSION
 		if ternVersion then
