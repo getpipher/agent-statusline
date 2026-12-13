@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSnapshot, snapshotPath, configPath, createSnapshotReader, parseRotateConfig } from "../src/read.ts";
-import { renderRows, moneyLine, heat, paceFromOverSec, rotateOn, type SlTheme } from "../src/render.ts";
+import { renderRows, moneyLine, heat, paceFromOverSec, rotateOn, resetRotationState, type SlTheme } from "../src/render.ts";
 import { currentRepoName } from "../src/index.ts";
 import { getSessionAccentHex, nameToHash } from "../src/accent.ts";
 import type { AslSnapshot } from "../src/read.ts";
@@ -73,6 +73,7 @@ test("full snapshot → all six row kinds, exact ANSI strings", () => {
 });
 
 test("stale snapshot → dim `· stale Xm` chip appended to the info row only", () => {
+  resetRotationState(); // anchor the zai block so line-shape assertions hold
   const now = snap.updatedMs + 450_000; // 7.5 min → "stale 7m"
   const lines = renderRows(snap, { theme, now, stamp: { omp: "18.22.1", asl: "0.1.0", tern: "0.9.28" } });
   assert.equal(lines.length, EXPECTED_FULL.length);
@@ -171,35 +172,59 @@ test("provider with no windows → its rows omitted (no placeholder row)", () =>
   assert.equal(lines2.length, 3);
 });
 
-test("rotation: provider block advances one group per 5 s bucket (zai → GO → codex)", () => {
+test("rotation: provider block advances one group per render, ≥5 s apart (zai → GO → codex)", () => {
   const withCodex = { ...snap, codex: { fetchedMs: NOW, windows: [{ label: "5hrs", usagePct: 25, elapsedPct: 60, paceOverSec: -6300, resetMs: NOW + 7_200_000 }] } };
+  resetRotationState();
   const at = (now: number): string => renderRows(withCodex, { theme, now }).filter((l) => l.includes(dim("󰚯"))).map((l) => l.trim()).join("|");
-  // NOW bucket ≡ 0 → zai; +5 s → GO; +10 s → codex. One provider block per render.
+  // First render anchors zai; renders ≥5 s later advance GO, then codex.
   assert.match(at(NOW), /zai/);
   assert.doesNotMatch(at(NOW), /GO|codex/);
   assert.match(at(NOW + 5000), /GO/);
   assert.doesNotMatch(at(NOW + 5000), /zai|codex/);
   assert.match(at(NOW + 10000), /codex/);
   assert.doesNotMatch(at(NOW + 10000), /zai|GO/);
-  // Wall-clock aligned: the same instant always lands on the same group, and
-  // the cycle wraps after the last bucket (compare the provider label only —
+  // The cycle wraps after the last group (compare the provider label only —
   // countdowns move with the clock, the selected provider does not).
   const prov = (now: number): string | undefined => renderRows(withCodex, { theme, now }).find((l) => l.includes(dim("zai")) || l.includes(dim("GO")) || l.includes(dim("codex")))?.match(/zai|GO|codex/)?.[0];
   assert.equal(prov(NOW + 15000), prov(NOW));
 });
 
+test("rotation: renders spaced exactly 30 s (omp widget tick) keep advancing — no harmonic lock", () => {
+  // Regression: floor(now/5000) % groups advanced the bucket by 6 ≡ 0 (mod 3)
+  // per 30 s tick, pinning every render to the same provider. Render-driven
+  // stepping must cycle all three instead.
+  const withCodex = { ...snap, codex: { fetchedMs: NOW, windows: [{ label: "5hrs", usagePct: 25, elapsedPct: 60, paceOverSec: -6300, resetMs: NOW + 7_200_000 }] } };
+  resetRotationState();
+  const prov = (now: number): string | undefined => renderRows(withCodex, { theme, now }).find((l) => l.includes(dim("zai")) || l.includes(dim("GO")) || l.includes(dim("codex")))?.match(/zai|GO|codex/)?.[0];
+  const seen = new Set<string>();
+  for (let t = NOW; t <= NOW + 150_000; t += 30_000) {
+    const p = prov(t);
+    assert.ok(p);
+    seen.add(p);
+  }
+  assert.equal(seen.size, 3);
+});
+
 test("rotation: stale codex drops out of the cycle", () => {
   const withCodex = { ...snap, codex: { fetchedMs: NOW - 360_001, windows: [{ label: "5hrs", usagePct: 25, elapsedPct: 60, paceOverSec: -6300, resetMs: NOW + 7_200_000 }] } };
-  // Cycle covers zai/GO only: NOW → zai, NOW+5000 → GO, NOW+10000 wraps to zai.
+  resetRotationState();
+  // Cycle covers zai/GO only: renders step zai → GO → zai, never codex.
+  assert.match(renderRows(withCodex, { theme, now: NOW }).join("\n"), /zai/);
+  assert.equal(renderRows(withCodex, { theme, now: NOW + 5000 }).some((l) => l.includes(dim("codex"))), false);
   assert.match(renderRows(withCodex, { theme, now: NOW + 10000 }).join("\n"), /zai/);
   assert.equal(renderRows(withCodex, { theme, now: NOW + 10000 }).some((l) => l.includes(dim("codex"))), false);
-  // Freshness is codex's own fetchedMs, not the snapshot clock.
+  // Freshness is codex's own fetchedMs, not the snapshot clock: fresh codex
+  // rejoins the cycle (zai → GO → codex across stepped renders).
+  resetRotationState();
   const freshCodex = { ...snap, codex: { fetchedMs: NOW, windows: [{ label: "5hrs", usagePct: 25, elapsedPct: 60, paceOverSec: -6300, resetMs: NOW + 7_200_000 }] } };
+  renderRows(freshCodex, { theme, now: NOW });
+  renderRows(freshCodex, { theme, now: NOW + 5000 });
   assert.match(renderRows(freshCodex, { theme, now: NOW + 10000 }).join("\n"), /codex/);
 });
 
 test("rotation: per-provider toggles drop providers from the cycle", () => {
-  // zai off → cycle runs GO/codex; NOW lands on GO (first remaining group).
+  resetRotationState();
+  // zai off → cycle runs GO/codex; the first render anchors on GO (first remaining group).
   const zaiOff = renderRows(snap, { theme, now: NOW, rotate: { zai: false } });
   assert.equal(zaiOff.some((l) => l.includes(dim("zai"))), false);
   assert.equal(zaiOff.filter((l) => l.includes(dim("GO"))).length, 3);
@@ -232,10 +257,15 @@ const codexFixture = {
 };
 
 function codexRows(now: number): string[] {
-  // Rotation: codex sits in the +10 s bucket; stale rows are also gated on its
-  // own fetchedMs (6 min max age), independent of the snapshot clock.
+  // Step the render-driven rotation onto the codex group deterministically:
+  // reset anchors zai, then two ≥5 s renders walk zai → GO → codex. Stale
+  // rows are also gated on codex's own fetchedMs (6 min max age), independent
+  // of the snapshot clock.
   const input = parseSnapshot(JSON.stringify({ "asl/snapshot": { ...snap, updatedMs: now, codex: codexFixture } }));
   assert.ok(input);
+  resetRotationState();
+  renderRows(input, { theme, now: now - 10_000 });
+  renderRows(input, { theme, now: now - 5_000 });
   return renderRows(input, { theme, now }).filter((line) => line.includes(dim("codex")));
 }
 

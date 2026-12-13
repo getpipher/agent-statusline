@@ -7,8 +7,9 @@
 //
 // Staleness: updatedMs older than 5 min appends a dim `· stale Xm` chip to the
 // info row. Snapshot file absent → ZERO rows (no error output). Provider quota
-// rows rotate across every enabled provider with data on a time-derived 5 s
-// bucket (toggles from config.json rotZai/rotOpen/rotCodex via the same reader).
+// rows advance one provider per render with ≥5 s between advances —
+// render-count-driven, since a time bucket locks to omp's fixed 30 s widget
+// tick (toggles from config.json rotZai/rotOpen/rotCodex via the same reader).
 import { createSnapshotReader } from "./read.ts";
 import { basename } from "node:path";
 import { renderRows, type SlTheme, type VersionStamp } from "./render.ts";
