@@ -7,10 +7,9 @@
 //   1 info     󰥔 Thu 10:00 · 1 Jumādá al-ūlá 1448 (19 Nov 2026) · Jakarta [· stale Xm]
 //   2 prayers  󰣎 Fajr 04:15 ✓ · … · Asr 15:07 (1h 20m) …   next green; escalateMinutes band → warning
 //   3 money    󰄬 REPO $68.36 (1.3B) · DAY $26.50 (4.0M) · 7DAY · 30DAY
-//   4 zai      󰚯 zai 5hrs 16%/26% (30m under · 3h 42m · 13:42)      provider-gated
-//   5 GO       󰚯 GO 5hrs/7DAY/MONTH …                              provider-gated
-//   6 codex    󰚯 codex 5hrs/7DAY …                                provider-gated
-//   7 versions 󰚦 omp 18.22.1 · asl 0.1.0 · tern 0.9.28             omitted when all unknown
+//   4 provider 󰚯 zai / GO / codex quota rows — ONE enabled provider with data
+//              per render, rotating on a time-derived 5 s bucket
+//   5 versions 󰚦 omp 18.22.1 · asl 0.1.0 · tern 0.9.28             omitted when all unknown
 import { formatReset, formatResetAbs, formatWeekday } from "./format.ts";
 import type { AccentFn, SessionAccentInputs } from "./accent.ts";
 import type { AslDeen, AslMoney, AslMoneyWindow, AslProvider, AslSnapshot, AslWindow } from "./read.ts";
@@ -46,15 +45,19 @@ export function heat(pct: number): string {
   return "accent";
 }
 
-// Provider gates (omp-statusline semantics, verbatim): plan rows are only
-// relevant while the active provider matches (or is unreadable → show).
-// `opencode-zen` deliberately excluded: the endpoint reports the Go plan.
-export function zaiRelevant(provider: string | undefined): boolean {
-  return provider === undefined || provider === "zai";
+// Rotation toggle (shared contract with the Tern window half): undefined →
+// on, false or "off" → off, anything else (true, "on", 1) → on. Booleans
+// preferred; string forms exist only for config-file tolerance.
+export type RotateToggle = boolean | string | undefined;
+
+export function rotateOn(v: RotateToggle): boolean {
+  return v !== false && v !== "off";
 }
 
-export function opencodeRelevant(provider: string | undefined): boolean {
-  return provider === undefined || provider === "opencode-go";
+export interface RotateConfig {
+  zai?: RotateToggle;
+  opencode?: RotateToggle;
+  codex?: RotateToggle;
 }
 
 // Pace gap, snapshot-carried: the host stores window × (usage% − elapsed%)/100
@@ -193,9 +196,9 @@ export function versionLine(theme: SlTheme, stamp: VersionStamp, accent: AccentF
 export interface RenderEnv {
   theme: SlTheme;
   now: number;
-  // ctx.models.current()?.provider — undefined (no model facade) shows all
-  // key-bearing providers, omp-statusline inert-adapter semantics.
-  provider?: string;
+  // Per-provider rotation toggles (config.json rotZai/rotOpen/rotCodex).
+  // Absent → all on, so direct callers and old call sites keep full rotation.
+  rotate?: RotateConfig;
   stamp?: VersionStamp;
   accent?: AccentFn | null;
   escalateMinutes?: number;
@@ -215,18 +218,24 @@ export function renderRows(snap: AslSnapshot, env: RenderEnv): string[] {
     const money = moneyLine(theme, snap.money, sep, accent, env.repo);
     if (money) lines.push(money);
   }
-  if (snap.zai && snap.zai.windows.length > 0 && zaiRelevant(env.provider)) {
-    lines.push(...providerLines(theme, "zai", snap.zai, now, accent));
+  // Provider quota rows rotate: fixed order zai → GO → codex, only providers
+  // with windows (codex also gated on its own freshness) participate, and the
+  // visible group is picked by a wall-clock-aligned 5 s bucket — stateless,
+  // so any render cadence lands on the same provider for a given instant.
+  const rot = env.rotate ?? {};
+  const groups: string[][] = [];
+  if (snap.zai && snap.zai.windows.length > 0 && rotateOn(rot.zai)) {
+    groups.push(providerLines(theme, "zai", snap.zai, now, accent));
   }
-  if (snap.opencode && snap.opencode.windows.length > 0 && opencodeRelevant(env.provider)) {
+  if (snap.opencode && snap.opencode.windows.length > 0 && rotateOn(rot.opencode)) {
     // Display label "GO" matches the Tern widget naming; internal keys stay "opencode".
-    lines.push(...providerLines(theme, "GO", snap.opencode, now, accent));
+    groups.push(providerLines(theme, "GO", snap.opencode, now, accent));
   }
   const codex = snap.codex;
-  if (codex?.fetchedMs && codex.fetchedMs > 0 && codex.fetchedMs <= now && now - codex.fetchedMs <= CODEX_MAX_AGE_MS &&
-      (env.provider === undefined || env.provider === "openai-codex" || env.provider === "codex")) {
-    lines.push(...providerLines(theme, "codex", codex, now, accent));
+  if (codex?.fetchedMs && codex.fetchedMs > 0 && codex.fetchedMs <= now && now - codex.fetchedMs <= CODEX_MAX_AGE_MS && rotateOn(rot.codex)) {
+    groups.push(providerLines(theme, "codex", codex, now, accent));
   }
+  if (groups.length > 0) lines.push(...groups[Math.floor(now / 5000) % groups.length]);
   if (env.stamp) {
     const version = versionLine(theme, env.stamp, accent);
     if (version) lines.push(version);
