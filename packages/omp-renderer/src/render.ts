@@ -8,7 +8,7 @@
 //   2 prayers  󰣎 Fajr 04:15 ✓ · … · Asr 15:07 (1h 20m) …   next green; escalateMinutes band → warning
 //   3 money    󰄬 REPO $68.36 (1.3B) · DAY $26.50 (4.0M) · 7DAY · 30DAY
 //   4 zai      󰚯 zai 5hrs 16%/26% (30m under · 3h 42m · 13:42)      provider-gated
-//   5 opencode 󰚯 opencode 5hrs/7DAY/MONTH …                        provider-gated
+//   5 GO       󰚯 GO 5hrs/7DAY/MONTH …                              provider-gated
 //   6 codex    󰚯 codex 5hrs/7DAY …                                provider-gated
 //   7 versions 󰚦 omp 18.22.1 · asl 0.1.0 · tern 0.9.28             omitted when all unknown
 import { formatReset, formatResetAbs, formatWeekday } from "./format.ts";
@@ -219,7 +219,8 @@ export function renderRows(snap: AslSnapshot, env: RenderEnv): string[] {
     lines.push(...providerLines(theme, "zai", snap.zai, now, accent));
   }
   if (snap.opencode && snap.opencode.windows.length > 0 && opencodeRelevant(env.provider)) {
-    lines.push(...providerLines(theme, "opencode", snap.opencode, now, accent));
+    // Display label "GO" matches the Tern widget naming; internal keys stay "opencode".
+    lines.push(...providerLines(theme, "GO", snap.opencode, now, accent));
   }
   const codex = snap.codex;
   if (codex?.fetchedMs && codex.fetchedMs > 0 && codex.fetchedMs <= now && now - codex.fetchedMs <= CODEX_MAX_AGE_MS &&

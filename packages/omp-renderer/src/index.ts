@@ -3,7 +3,7 @@
 // extension is a zero-logic consumer: read a JSON file, render the classic
 // six-row block below the composer in omp-statusline v0.8.12's exact grammar.
 //
-//   󰥔 info · 󰣎 prayers · 󰄬 money · 󰚯 zai/opencode windows · 󰚦 versions
+//   󰥔 info · 󰣎 prayers · 󰄬 money · 󰚯 zai/GO windows · 󰚦 versions
 //
 // Staleness: updatedMs older than 5 min appends a dim `· stale Xm` chip to the
 // info row. Snapshot file absent → ZERO rows (no error output). Provider rows

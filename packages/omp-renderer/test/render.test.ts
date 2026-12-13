@@ -61,10 +61,10 @@ const EXPECTED_FULL = [
   // 4 zai windows — heat tone leading seg, pace token, dim countdown + absolute
   windowRow("zai", `${acc("5hrs 16%/26%")}${dim(" (")}${ok("30m under")}${dim(" · ")}${dim("3h 42m")}${dim(" · 13:42")}${dim(")")}`),
   windowRow("zai", `${acc("7DAY 33%/31%")}${dim(" (")}${warn("3h 22m over")}${dim(" · ")}${dim("4d 19h")}${dim(" · Tue Nov 24 05:00")}${dim(")")}`),
-  // 5 opencode windows — MONTH is the anniversary window; 74% → warning heat
-  windowRow("opencode", `${acc("5hrs 8%/12%")}${dim(" (")}${ok("12m under")}${dim(" · ")}${dim("2h 24m")}${dim(" · 12:24")}${dim(")")}`),
-  windowRow("opencode", `${acc("7DAY 21%/19%")}${dim(" (")}${warn("1h 0m over")}${dim(" · ")}${dim("8d 0h")}${dim(" · Fri Nov 27 10:00")}${dim(")")}`),
-  windowRow("opencode", `${warn("MONTH 74%/60%")}${dim(" (")}${warn("2d 21h over")}${dim(" · ")}${dim("13d 0h")}${dim(" · Wed Dec 02 10:00")}${dim(")")}`),
+  // 5 GO windows — MONTH is the anniversary window; 74% → warning heat
+  windowRow("GO", `${acc("5hrs 8%/12%")}${dim(" (")}${ok("12m under")}${dim(" · ")}${dim("2h 24m")}${dim(" · 12:24")}${dim(")")}`),
+  windowRow("GO", `${acc("7DAY 21%/19%")}${dim(" (")}${warn("1h 0m over")}${dim(" · ")}${dim("8d 0h")}${dim(" · Fri Nov 27 10:00")}${dim(")")}`),
+  windowRow("GO", `${warn("MONTH 74%/60%")}${dim(" (")}${warn("2d 21h over")}${dim(" · ")}${dim("13d 0h")}${dim(" · Wed Dec 02 10:00")}${dim(")")}`),
   // 6 versions — dim labels (accent null in tests) + dim values
   ` ${dim("󰚦")} ${[`${dim("omp")} ${dim("18.22.1")}`, `${dim("asl")} ${dim("0.1.0")}`, `${dim("tern")} ${dim("0.9.28")}`].join(sep)}`,
 ];
@@ -164,7 +164,7 @@ test("provider with no windows → its rows omitted (no placeholder row)", () =>
   const noZai = { ...snap, zai: { fetchedMs: 1, windows: [] } };
   const lines = renderRows(noZai, { theme, now: NOW });
   assert.equal(lines.filter((l) => l.includes(dim("zai"))).length, 0);
-  assert.equal(lines.filter((l) => l.includes(dim("opencode"))).length, 3);
+  assert.equal(lines.filter((l) => l.includes(dim("GO"))).length, 3);
   const noBoth = { ...snap, zai: { windows: [] }, opencode: undefined };
   const lines2 = renderRows(noBoth, { theme, now: NOW });
   assert.equal(lines2.some((l) => l.includes("5hrs")), false);
@@ -175,14 +175,14 @@ test("provider with no windows → its rows omitted (no placeholder row)", () =>
 test("provider gate: active provider hides the other provider's rows", () => {
   const zaiOnly = renderRows(snap, { theme, now: NOW, provider: "zai" });
   assert.equal(zaiOnly.filter((l) => l.includes(dim("zai"))).length, 2);
-  assert.equal(zaiOnly.filter((l) => l.includes(dim("opencode"))).length, 0);
+  assert.equal(zaiOnly.filter((l) => l.includes(dim("GO"))).length, 0);
   const ocOnly = renderRows(snap, { theme, now: NOW, provider: "opencode-go" });
   assert.equal(ocOnly.filter((l) => l.includes(dim("zai"))).length, 0);
-  assert.equal(ocOnly.filter((l) => l.includes(dim("opencode"))).length, 3);
+  assert.equal(ocOnly.filter((l) => l.includes(dim("GO"))).length, 3);
   // opencode-zen deliberately excluded; unreadable provider (undefined) shows all.
   const zen = renderRows(snap, { theme, now: NOW, provider: "opencode-zen" });
   assert.equal(zen.filter((l) => l.includes(dim("zai"))).length, 0);
-  assert.equal(zen.filter((l) => l.includes(dim("opencode"))).length, 0);
+  assert.equal(zen.filter((l) => l.includes(dim("GO"))).length, 0);
   assert.equal(zaiRelevant(undefined) && zaiRelevant("zai") && !zaiRelevant("opencode-go"), true);
   assert.equal(opencodeRelevant(undefined) && opencodeRelevant("opencode-go") && !opencodeRelevant("zai") && !opencodeRelevant("opencode-zen"), true);
 });
