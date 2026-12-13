@@ -8,7 +8,7 @@
 //   2 prayers  󰣎 Fajr 04:15 ✓ · … · Asr 15:07 (1h 20m) …   next green; escalateMinutes band → warning
 //   3 money    󰄬 REPO $68.36 (1.3B) · DAY $26.50 (4.0M) · 7DAY · 30DAY
 //   4 provider 󰚯 zai / GO / codex quota rows — ONE enabled provider with data
-//              per render, rotating on a time-derived 5 s bucket
+//              per render; advances one provider per render with ≥5 s between
 //   5 versions 󰚦 omp 18.22.1 · asl 0.1.0 · tern 0.9.28             omitted when all unknown
 import { formatReset, formatResetAbs, formatWeekday } from "./format.ts";
 import type { AccentFn, SessionAccentInputs } from "./accent.ts";
@@ -52,6 +52,40 @@ export type RotateToggle = boolean | string | undefined;
 
 export function rotateOn(v: RotateToggle): boolean {
   return v !== false && v !== "off";
+}
+
+// Rotation state (module-level, one omp process renders one statusline). The
+// visible provider advances ONE group per render, but only when ≥5 s passed
+// since the last advance. A pure time bucket (floor(now/5000) % groups) is
+// harmonically locked to omp's fixed 30 s widget re-render tick: 30 s steps a
+// 3-group cycle by exactly 6 ≡ 0 (mod 3), so every render showed the same
+// provider forever. Render-count-driven stepping cannot lock — a 30 s tick
+// always advances exactly one group — while the ≥5 s floor keeps streaming
+// chunk renders (sub-5 s apart) from flipping the provider frantically.
+const ROTATE_MIN_MS = 5000;
+let rotateIdx = 0;
+let rotateAdvancedMs = 0;
+
+/** Test hook: rotation state is process-wide module state. */
+export function resetRotationState(): void {
+  rotateIdx = 0;
+  rotateAdvancedMs = 0;
+}
+
+function currentGroupIndex(now: number, count: number): number {
+  if (count <= 0) return 0;
+  // First render ever, or time moved backwards / re-rendered at ≤ the last
+  // advance's instant (test suites restart at NOW): re-anchor to the first
+  // group instead of advancing, so selection stays deterministic.
+  if (rotateAdvancedMs === 0 || now <= rotateAdvancedMs) {
+    rotateAdvancedMs = now;
+    return rotateIdx % count;
+  }
+  if (now - rotateAdvancedMs >= ROTATE_MIN_MS) {
+    rotateIdx = (rotateIdx + 1) % count;
+    rotateAdvancedMs = now;
+  }
+  return rotateIdx % count;
 }
 
 export interface RotateConfig {
@@ -220,8 +254,8 @@ export function renderRows(snap: AslSnapshot, env: RenderEnv): string[] {
   }
   // Provider quota rows rotate: fixed order zai → GO → codex, only providers
   // with windows (codex also gated on its own freshness) participate, and the
-  // visible group is picked by a wall-clock-aligned 5 s bucket — stateless,
-  // so any render cadence lands on the same provider for a given instant.
+  // visible group advances one provider per render with ≥5 s between advances
+  // (module state — see currentGroupIndex for why a time bucket cannot work).
   const rot = env.rotate ?? {};
   const groups: string[][] = [];
   if (snap.zai && snap.zai.windows.length > 0 && rotateOn(rot.zai)) {
@@ -235,7 +269,7 @@ export function renderRows(snap: AslSnapshot, env: RenderEnv): string[] {
   if (codex?.fetchedMs && codex.fetchedMs > 0 && codex.fetchedMs <= now && now - codex.fetchedMs <= CODEX_MAX_AGE_MS && rotateOn(rot.codex)) {
     groups.push(providerLines(theme, "codex", codex, now, accent));
   }
-  if (groups.length > 0) lines.push(...groups[Math.floor(now / 5000) % groups.length]);
+  if (groups.length > 0) lines.push(...groups[currentGroupIndex(now, groups.length)]);
   if (env.stamp) {
     const version = versionLine(theme, env.stamp, accent);
     if (version) lines.push(version);
