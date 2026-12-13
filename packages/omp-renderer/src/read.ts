@@ -11,6 +11,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readFileSync, statSync } from "node:fs";
+import type { RotateConfig, RotateToggle } from "./render.ts";
 
 export interface AslWindow {
   label: string;
@@ -163,8 +164,8 @@ function money(v: unknown): AslMoney | undefined {
   return out.repo || out.day || out.d7 || out.d30 || out.byRepo ? out : undefined;
 }
 
-export function snapshotPath(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, home: string = homedir()): string {
-  const base = env.TERN_CONFIG_DIR
+export function ternStateBase(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, home: string = homedir()): string {
+  return env.TERN_CONFIG_DIR
     ? env.TERN_CONFIG_DIR
     : platform === "darwin"
       ? join(home, "Library", "Application Support", "Tern")
@@ -173,7 +174,45 @@ export function snapshotPath(env: NodeJS.ProcessEnv = process.env, platform: Nod
         : platform === "win32"
           ? join(env.LOCALAPPDATA ?? join(home, "AppData", "Local"), "Tern")
           : join(home, ".local", "state", "tern"); // exotic platforms → linux-style state dir
-  return join(base, "plugin-data", "agent-statusline", "kv.json");
+}
+
+export function snapshotPath(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, home: string = homedir()): string {
+  return join(ternStateBase(env, platform, home), "plugin-data", "agent-statusline", "kv.json");
+}
+
+export function configPath(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, home: string = homedir()): string {
+  return join(ternStateBase(env, platform, home), "plugin-data", "agent-statusline", "config.json");
+}
+
+// config.json contract (same keys as the Tern window half's Rotate Subs
+// palette): plain object, per-provider toggle keys. Absent file/keys → all
+// on; false/"off" → off; anything else → on. Parse never throws — garbled
+// file reads as {} (all on) by the reader's keep-last-good style.
+export function parseRotateConfig(raw: string | null): RotateConfig {
+  if (raw === null) return {};
+  let obj: unknown;
+  try {
+    obj = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  if (typeof obj !== "object" || obj === null) return {};
+  const o = obj as Record<string, unknown>;
+  const out: RotateConfig = {};
+  if (o.rotZai !== undefined) out.zai = o.rotZai as RotateToggle;
+  if (o.rotOpen !== undefined) out.opencode = o.rotOpen as RotateToggle;
+  if (o.rotCodex !== undefined) out.codex = o.rotCodex as RotateToggle;
+  return out;
+}
+
+function readRotateFile(path: string): RotateConfig {
+  let raw: string;
+  try {
+    raw = readFileSync(path, "utf8");
+  } catch {
+    return {};
+  }
+  return parseRotateConfig(raw);
 }
 
 // One boundary parse of the tern.kv JSON (object key → value), then per-field
@@ -225,17 +264,39 @@ export interface SnapshotReader {
   poll(): void;
   /** Last-good snapshot, or null (absent file / never parsed). */
   current(): AslSnapshot | null;
+  /** Last-good rotate toggles from config.json; {} (all on) when absent. */
+  rotate(): RotateConfig;
   path(): string;
 }
 
-export function createSnapshotReader(opts: { path?: string } = {}): SnapshotReader {
+export function createSnapshotReader(opts: { path?: string; configPath?: string } = {}): SnapshotReader {
   const path = opts.path ?? snapshotPath();
+  const config = opts.configPath ?? configPath();
   let lastMtimeMs: number | null = null;
   let snap: AslSnapshot | null = null;
+  let lastCfgMtimeMs: number | null = null;
+  let rotate: RotateConfig = {};
   return {
     path: () => path,
     current: () => snap,
+    rotate: () => rotate,
     poll: () => {
+      // Same 30 s poll cadence covers config.json; absent file → {} (all on),
+      // mtime-unchanged → skip, garbled parse → {} (fail-soft, never throw).
+      // Polled first so toggles refresh even while the snapshot is absent.
+      let cfgMtimeMs: number | null = null;
+      try {
+        cfgMtimeMs = statSync(config).mtimeMs;
+      } catch {
+        cfgMtimeMs = null;
+      }
+      if (cfgMtimeMs === null) {
+        lastCfgMtimeMs = null;
+        rotate = {};
+      } else if (lastCfgMtimeMs === null || cfgMtimeMs !== lastCfgMtimeMs) {
+        lastCfgMtimeMs = cfgMtimeMs;
+        rotate = readRotateFile(config);
+      }
       let mtimeMs: number;
       try {
         mtimeMs = statSync(path).mtimeMs;

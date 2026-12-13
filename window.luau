@@ -1,16 +1,17 @@
 --!strict
 -- Agent Statusline — window half.
 -- ZERO-WORK chrome formatters (4 ms budget): the status bar and the quota
--- widget are COMPOSED FROM PREBUILT UPVALUES per focused pane — no tern.kv,
--- no agents:list inside a formatter. A 5 s tern.timer watches tern.kv
--- "asl/snapshot".seq, refreshes chrome on every tick, and rotates the status
--- bar one notch per tick (5 s cadence) through prayer · every money window
--- (REPO pane-scoped to the focused pane's cwd; DAY/7DAY/30DAY global) ·
--- every quota window of the pane's providers.
--- Provider gating via cx.agents:list() runs ONLY in timer/event callbacks
--- (60 s tick + focus/agent_state/window_start); the gate maps
--- AgentBlock.model per pane, and a pane with no recognized agent shows all
--- key-bearing providers.
+-- widget are COMPOSED FROM PREBUILT UPVALUES — no tern.kv, no agents:list
+-- inside a formatter. A 5 s tern.timer watches tern.kv "asl/snapshot".seq,
+-- refreshes chrome on every tick, and rotates the status bar one notch per
+-- tick (5 s cadence) through prayer · every money window (REPO pane-scoped
+-- to the focused pane's cwd; DAY/7DAY/30DAY global) · every quota window of
+-- ALL providers with quota data (zai → GO → codex, fixed order).
+-- Rotation is NOT gated by the focused pane's model: every active
+-- subscription with quota data participates, one notch per tick. Per-provider
+-- participation is set via the Rotate Subs palette command (config keys
+-- rotZai/rotOpen/rotCodex, default on); codex additionally drops out of the
+-- rotation while its snapshot is stale.
 local format = require("./lib/format")
 local windows = require("./lib/windows")
 local codex = require("./lib/quota_codex")
@@ -35,8 +36,18 @@ local widgetOpenBar: any? = nil
 local widgetCodexBar: any? = nil
 local widgetDigest: string? = nil
 local snapshot: any = nil
--- Pane id → provider gate; missing = show all available providers.
-local providerByPane: { [number]: string } = {}
+-- Per-provider rotation participation (Rotate Subs palette command, config
+-- keys rotZai/rotOpen/rotCodex; nil/missing = on). Hydrated only in timer
+-- callbacks and the palette command — formatters read it pure.
+local rotateCfg = { zai = true, opencode = true, codex = true }
+-- One widget-group entry per enabled provider with rows, fixed order
+-- zai → GO → codex: the widget bar and rows index the SAME group so a single
+-- 5 s notch shows one provider's data in both the pill and the card.
+local widgetGroups: { any } = tern.json.array({})
+
+local function enabled(p: string): boolean
+	return rotateCfg[p] ~= false
+end
 
 -- Which candidate the status bar shows: advanced one notch per 5 s watcher
 -- tick; the formatter indexes candidates[(rotIdx % #candidates) + 1].
@@ -62,53 +73,6 @@ end
 
 local function fmtMoney(usd: number): string
 	return "$" .. format.formatMoney(usd)
-end
-
--- ── gating (timer/event callbacks only) ─────────────────────────────────
-local function gateFromAgents(cx: any)
-	local ok, agents = pcall(function()
-		return cx.agents:list()
-	end)
-	if not ok or type(agents) ~= "table" then
-		return
-	end
-	local map: { [number]: string } = {}
-	for _, a in agents do
-		if type(a) == "table" and type(a.pane) == "number" and type(a.model) == "string" then
-			local m = (a.model :: string):lower()
-			-- Provider identity wins: for "provider/model" the segment before the
-			-- first "/" decides the gate, so opencode-go/glm-* gates opencode (the
-			-- Go plan's usage API covers its glm models) instead of zai. Substring
-			-- matching stays as the fallback for prefix-less model strings
-			-- (bare "glm-…" → zai, the omp-statusline convention).
-			local provider = m:match("^([^/]+)/")
-			if provider ~= nil then
-				if provider:find("opencode", 1, true) ~= nil then
-					map[a.pane] = "opencode"
-				elseif provider:find("zai", 1, true) ~= nil then
-					map[a.pane] = "zai"
-				elseif provider == "openai-codex" or provider == "codex" then
-					map[a.pane] = "codex"
-				elseif provider == "openai" then
-					map[a.pane] = "openai" -- API-key panes have no subscription quota
-				end
-			elseif m:find("zai", 1, true) ~= nil or m:find("glm", 1, true) ~= nil then
-				map[a.pane] = "zai"
-			elseif m:find("opencode", 1, true) ~= nil then
-				map[a.pane] = "opencode"
-			end
-		end
-	end
-	providerByPane = map
-end
-
-local function gateAllowed(paneId: number?, provider: string): boolean
-	local gate = if paneId ~= nil then providerByPane[paneId] else nil
-	return gate == nil or gate == provider
-end
-
-local function codexAllowed(paneId: number?): boolean
-	return snapshot ~= nil and gateAllowed(paneId, "codex") and codex.fresh(snapshot.codex, epochMs())
 end
 
 -- ── rebuild (timer callbacks only) ──────────────────────────────────────
@@ -284,7 +248,7 @@ end
 
 -- One status slot per quota window of a provider — 5hrs/7DAY(/MONTH) rotate
 -- individually with their own pace + heat tone. Space separator (not ` · `)
--- and the `oc` provider alias keep the longest pill at the 21-char cap.
+-- and the short GO label keep the longest pill at the 21-char cap.
 local function quotaSlots(providerLabel: string, data: any): { any }
 	local slots: { any } = tern.json.array({})
 	if type(data) ~= "table" or type(data.windows) ~= "table" then
@@ -349,16 +313,33 @@ local function rebuild()
 	segMoneyRest = otherMoneySlots(m)
 	widgetMoneyRest = otherMoneyRows(m)
 
-	segZaiSlots = quotaSlots("zai", snapshot.zai)
-	segOpenSlots = quotaSlots("oc", snapshot.opencode)
-	widgetZaiRows = windowRowsFrom("zai", snapshot.zai, now)
-	widgetOpenRows = windowRowsFrom("opencode", snapshot.opencode, now)
-	widgetZaiBar = barFrom(snapshot.zai)
-	widgetOpenBar = barFrom(snapshot.opencode)
-	local codexData = if codex.fresh(snapshot.codex, now) then snapshot.codex else nil
+	-- Disabled providers build EMPTY arrays/nil bar instead of being skipped,
+	-- so statusCandidates and quotaWidgetRows stay gate-free: empty inputs
+	-- simply contribute nothing. Codex keeps both its enable gate AND the
+	-- freshness gate (stale Codex data is hidden, even mid-rotation).
+	segZaiSlots = if enabled("zai") then quotaSlots("zai", snapshot.zai) else tern.json.array({})
+	segOpenSlots = if enabled("opencode") then quotaSlots("GO", snapshot.opencode) else tern.json.array({})
+	widgetZaiRows = if enabled("zai") then windowRowsFrom("zai", snapshot.zai, now) else tern.json.array({})
+	widgetOpenRows = if enabled("opencode") then windowRowsFrom("GO", snapshot.opencode, now) else tern.json.array({})
+	widgetZaiBar = if enabled("zai") then barFrom(snapshot.zai) else nil
+	widgetOpenBar = if enabled("opencode") then barFrom(snapshot.opencode) else nil
+	local codexData = if enabled("codex") and codex.fresh(snapshot.codex, now) then snapshot.codex else nil
 	segCodexSlots = quotaSlots("cx", codexData)
 	widgetCodexRows = windowRowsFrom("codex", codexData, now)
 	widgetCodexBar = barFrom(codexData)
+
+	-- Rebuild widget groups in the fixed rotation order zai → GO → codex;
+	-- providers with no rows contribute no group (nothing to show).
+	widgetGroups = tern.json.array({})
+	if #widgetZaiRows > 0 then
+		widgetGroups[#widgetGroups + 1] = { rows = widgetZaiRows, bar = widgetZaiBar }
+	end
+	if #widgetOpenRows > 0 then
+		widgetGroups[#widgetGroups + 1] = { rows = widgetOpenRows, bar = widgetOpenBar }
+	end
+	if #widgetCodexRows > 0 then
+		widgetGroups[#widgetGroups + 1] = { rows = widgetCodexRows, bar = widgetCodexBar }
+	end
 
 	local digest: { string } = {}
 	if type(m) == "table" and type(m.day) == "table" and type(m.day.usd) == "number" then
@@ -373,7 +354,6 @@ end
 -- Pure chrome digests shared by Tern's renderers and Debug. They read only
 -- prebuilt upvalues and pure helpers: no kv, no agents:list, no rotIdx change.
 local function statusCandidates(pane: any?): { any }
-	local pid = if pane ~= nil then pane.pane else nil
 	local candidates: { any } = {}
 	if segPrayer then
 		candidates[#candidates + 1] = segPrayer
@@ -385,26 +365,19 @@ local function statusCandidates(pane: any?): { any }
 	for _, s in segMoneyRest do
 		candidates[#candidates + 1] = s
 	end
-	if gateAllowed(pid, "zai") then
-		for _, s in segZaiSlots do
-			candidates[#candidates + 1] = s
-		end
+	for _, s in segZaiSlots do
+		candidates[#candidates + 1] = s
 	end
-	if gateAllowed(pid, "opencode") then
-		for _, s in segOpenSlots do
-			candidates[#candidates + 1] = s
-		end
+	for _, s in segOpenSlots do
+		candidates[#candidates + 1] = s
 	end
-	if codexAllowed(pid) then
-		for _, s in segCodexSlots do
-			candidates[#candidates + 1] = s
-		end
+	for _, s in segCodexSlots do
+		candidates[#candidates + 1] = s
 	end
 	return candidates
 end
 
 local function quotaWidgetRows(pane: any?): { any }
-	local pid = if pane ~= nil then pane.pane else nil
 	local rows: { any } = tern.json.array({})
 	local rr = repoMoneyRow(repoWindowFor(moneyNow(), pane))
 	if rr then
@@ -413,18 +386,11 @@ local function quotaWidgetRows(pane: any?): { any }
 	for _, r in widgetMoneyRest do
 		rows[#rows + 1] = r
 	end
-	if gateAllowed(pid, "zai") then
-		for _, r in widgetZaiRows do
-			rows[#rows + 1] = r
-		end
-	end
-	if gateAllowed(pid, "opencode") then
-		for _, r in widgetOpenRows do
-			rows[#rows + 1] = r
-		end
-	end
-	if codexAllowed(pid) then
-		for _, r in widgetCodexRows do
+	-- Quota rows: ALL rows of the provider group the rotIdx notch points at —
+	-- the same index quotaWidgetBar uses, so pill and card never split.
+	if #widgetGroups > 0 then
+		local g = widgetGroups[(rotIdx % #widgetGroups) + 1]
+		for _, r in (g :: any).rows do
 			rows[#rows + 1] = r
 		end
 	end
@@ -440,21 +406,18 @@ local function quotaWidgetRows(pane: any?): { any }
 	return rows
 end
 
-local function quotaWidgetBar(pane: any?): any?
-	local pid = if pane ~= nil then pane.pane else nil
-	if gateAllowed(pid, "zai") and widgetZaiBar then
-		return widgetZaiBar
-	elseif gateAllowed(pid, "opencode") and widgetOpenBar then
-		return widgetOpenBar
-	elseif widgetCodexBar and codexAllowed(pid) then
-		return widgetCodexBar
+local function quotaWidgetBar(_pane: any?): any?
+	-- Same index expression as quotaWidgetRows: bar and card always show the
+	-- same provider's group.
+	if #widgetGroups > 0 then
+		return widgetGroups[(rotIdx % #widgetGroups) + 1].bar
 	end
 	return nil
 end
 
 -- ── formatters: compose per focused pane from upvalues (4 ms budget) ────
 -- ONE segment: candidates in fixed order (prayer · every money window ·
--- every quota window of the pane's providers), showing the rotIdx-th —
+-- every quota window of all enabled providers), showing the rotIdx-th —
 -- a 5 s rotating bar, one slot at a time, so nothing truncates.
 tern.chrome.status(function(pane)
 	local candidates = statusCandidates(pane)
@@ -632,6 +595,82 @@ tern.command({
 })
 
 tern.command({
+	id = "rotate-subs",
+	title = "Rotate Subs",
+	run = function(cx)
+		local function state(b: boolean): string
+			return if b then "on" else "off"
+		end
+		-- Parse one on/off answer: non-string/"" keeps the current state;
+		-- anything beyond on/off (case-insensitive) is likely a typo, so the
+		-- caller toasts and aborts the whole chain rather than guessing.
+		local function parseToggle(value: any): (boolean?, boolean)
+			if type(value) ~= "string" or value == "" then
+				return nil, false
+			end
+			local v = (value :: string):lower()
+			if v == "on" then
+				return true, false
+			elseif v == "off" then
+				return false, false
+			end
+			return nil, true
+		end
+		cx:prompt({ placeholder = "zai in rotation? on/off (now: " .. state(rotateCfg.zai) .. ")" }):next(function(z, _e1, cx1)
+			local zv, bad = parseToggle(z)
+			if bad then
+				cx1:toast("error", "zai needs on or off")
+				return
+			end
+			cx1:prompt({ placeholder = "GO in rotation? on/off (now: " .. state(rotateCfg.opencode) .. ")" }):next(function(o, _e2, cx2)
+				local ov, bad2 = parseToggle(o)
+				if bad2 then
+					cx2:toast("error", "GO needs on or off")
+					return
+				end
+				cx2:prompt({ placeholder = "codex in rotation? on/off (now: " .. state(rotateCfg.codex) .. ")" }):next(function(c, _e3, cx3)
+					local cv, bad3 = parseToggle(c)
+					if bad3 then
+						cx3:toast("error", "codex needs on or off")
+						return
+					end
+					if zv ~= nil then
+						rotateCfg.zai = zv
+					end
+					if ov ~= nil then
+						rotateCfg.opencode = ov
+					end
+					if cv ~= nil then
+						rotateCfg.codex = cv
+					end
+					-- Merge the booleans into the flat config so the keys survive
+					-- other Config writes, then persist through the file bridge.
+					local cfg: any = bridge.readConfig()
+					cfg.rotZai = rotateCfg.zai
+					cfg.rotOpen = rotateCfg.opencode
+					cfg.rotCodex = rotateCfg.codex
+					local landed = bridge.storeConfig(cfg)
+					rebuild()
+					tern.chrome.refresh()
+					local summary = "Rotation — zai "
+						.. state(rotateCfg.zai)
+						.. " · GO "
+						.. state(rotateCfg.opencode)
+						.. " · codex "
+						.. state(rotateCfg.codex)
+					if landed then
+						cx3:toast("success", summary)
+					else
+						-- In-VM state is already applied above; only persistence failed.
+						cx3:toast("error", "Rotate storage failed — no channel landed")
+					end
+				end)
+			end)
+		end)
+	end,
+})
+
+tern.command({
 	id = "debug",
 	title = "Debug",
 	run = function(cx)
@@ -710,8 +749,21 @@ tern.command({
 	end,
 })
 
--- ── watcher + gating timers (timer callbacks: roomy budgets) ────────────
+-- ── watcher (timer callbacks: roomy budgets) ────────────────────────────
 local function watcher(_cx: any?)
+	-- Hydrate per-provider toggles from the config bridge each tick: the
+	-- Rotate Subs palette (or any other writer) may flip them at any time.
+	-- nil/missing keeps the current value (default on); "off"/false disable.
+	local okC, cfg = pcall(bridge.readConfig)
+	if okC and type(cfg) == "table" then
+		local cfgKeys: { [string]: string } = { zai = "rotZai", opencode = "rotOpen", codex = "rotCodex" }
+		for p, key in cfgKeys do
+			local v = cfg[key]
+			if v ~= nil then
+				rotateCfg[p] = if v == false or v == "off" then false else true
+			end
+		end
+	end
 	local ok, s = pcall(tern.kv.get, "asl/snapshot")
 	if ok and type(s) == "table" then
 		snapshot = s
@@ -724,24 +776,15 @@ local function watcher(_cx: any?)
 	tern.timer(5000, watcher)
 end
 
-local function gateTick(cx: any?)
-	if cx ~= nil then
-		gateFromAgents(cx)
-	end
-	tern.timer(60000, gateTick)
-end
-
--- Re-gate on the events that change which agent is focused/relevant.
-tern.on("window_start", function(cx)
-	gateFromAgents(cx)
+-- Refresh chrome on the events that change focus/relevance (REPO money is
+-- pane-scoped); rotation itself no longer depends on the focused model.
+tern.on("window_start", function(_cx)
 	tern.chrome.refresh()
 end)
-tern.on("focus", function(_ev, cx)
-	gateFromAgents(cx)
+tern.on("focus", function(_ev, _cx)
 	tern.chrome.refresh()
 end)
-tern.on("agent_state", function(_ev, cx)
-	gateFromAgents(cx)
+tern.on("agent_state", function(_ev, _cx)
 	tern.chrome.refresh()
 end)
 
@@ -750,4 +793,3 @@ end)
 tern.on("unload", function(_cx) end)
 
 watcher(nil)
-gateTick(nil)

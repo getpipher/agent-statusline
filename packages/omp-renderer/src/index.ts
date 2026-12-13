@@ -3,11 +3,12 @@
 // extension is a zero-logic consumer: read a JSON file, render the classic
 // six-row block below the composer in omp-statusline v0.8.12's exact grammar.
 //
-//   󰥔 info · 󰣎 prayers · 󰄬 money · 󰚯 zai/opencode windows · 󰚦 versions
+//   󰥔 info · 󰣎 prayers · 󰄬 money · 󰚯 zai/GO windows · 󰚦 versions
 //
 // Staleness: updatedMs older than 5 min appends a dim `· stale Xm` chip to the
-// info row. Snapshot file absent → ZERO rows (no error output). Provider rows
-// gate on ctx.models.current().provider exactly like omp-statusline v0.8.12.
+// info row. Snapshot file absent → ZERO rows (no error output). Provider quota
+// rows rotate across every enabled provider with data on a time-derived 5 s
+// bucket (toggles from config.json rotZai/rotOpen/rotCodex via the same reader).
 import { createSnapshotReader } from "./read.ts";
 import { basename } from "node:path";
 import { renderRows, type SlTheme, type VersionStamp } from "./render.ts";
@@ -27,13 +28,11 @@ interface SlUi {
   ): void;
   notify(message: string, type?: "info" | "warning" | "error"): void;
 }
-interface SlModel {
-  provider?: string;
-}
 interface SlCtx {
   ui: SlUi;
-  // omp-native model facade; absent → provider reads as undefined and BOTH
-  // providers' rows show (inert-adapter: visible beats vanishing).
+  // omp-native model facade — no longer feeds a render gate (quota rows
+  // rotate across providers instead), but kept as inert omp wiring per the
+  // extension contract; do not specialize on it.
   models?: { current(): SlModel | null };
   // omp-native session facade — the session NAME feeds the accent hash, and
   // getCwd() is the session's cwd (the process cwd is only the fallback).
@@ -46,7 +45,12 @@ interface SlCtx {
   setInterval?(fn: () => void, ms: number): unknown;
   clearTimer?(timer: unknown): void;
 }
+interface SlModel {
+  provider?: string;
+}
 interface SlApi {
+  // "model_select" is part of the omp contract (the old provider gate
+  // re-rendered on it); it no longer has render effect but hosts may fire it.
   on(event: "session_start" | "model_select", handler: (event: unknown, ctx: SlCtx) => void): void;
 }
 
@@ -70,12 +74,11 @@ export default function agentStatusline(pi: SlApi): void {
   function widgetLines(theme: SlTheme): string[] {
     const snap = reader.current();
     if (!snap) return []; // absent/unreadable snapshot → zero rows, no error output
-    const provider = ctx?.models?.current()?.provider;
     // Option A accent, resolved fresh per render (omp re-hands the theme on
     // factory calls, so /theme switches re-dress on the next tick). Session
     // renames re-roll the hue at the next tick — no rename event.
     const accent: AccentFn | null = resolveAccent(true, ctx?.sessionManager?.getSessionName?.(), theme.sessionAccentInputs ?? deriveAccentInputs(theme));
-    return renderRows(snap, { theme, now: Date.now(), provider, stamp, accent, repo: currentRepoName(ctx, process.cwd()) });
+    return renderRows(snap, { theme, now: Date.now(), rotate: reader.rotate(), stamp, accent, repo: currentRepoName(ctx, process.cwd()) });
   }
 
   function renderWidget(): void {
@@ -117,6 +120,8 @@ export default function agentStatusline(pi: SlApi): void {
     }
   });
 
-  // Provider gate re-reads per render — /model switches take effect on this event.
+  // Provider gate is gone (rotation is time-derived), but the event stays part
+  // of the extension contract — keep the re-render listener so the wiring is
+  // unchanged for hosts that fire it.
   pi.on("model_select", () => renderWidget());
 }

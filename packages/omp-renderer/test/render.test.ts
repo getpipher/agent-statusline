@@ -9,8 +9,8 @@ import { readFileSync, mkdtempSync, writeFileSync, unlinkSync, rmSync } from "no
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseSnapshot, snapshotPath, createSnapshotReader } from "../src/read.ts";
-import { renderRows, moneyLine, heat, paceFromOverSec, zaiRelevant, opencodeRelevant, type SlTheme } from "../src/render.ts";
+import { parseSnapshot, snapshotPath, configPath, createSnapshotReader, parseRotateConfig } from "../src/read.ts";
+import { renderRows, moneyLine, heat, paceFromOverSec, rotateOn, type SlTheme } from "../src/render.ts";
 import { currentRepoName } from "../src/index.ts";
 import { getSessionAccentHex, nameToHash } from "../src/accent.ts";
 import type { AslSnapshot } from "../src/read.ts";
@@ -58,14 +58,12 @@ const EXPECTED_FULL = [
     `${dim("7DAY")} ${ok("$315.27")} ${dim("(4.0B)")}`,
     `${dim("30DAY")} ${ok("$492.88")} ${dim("(11.3B)")}`,
   ].join(sep)}`,
-  // 4 zai windows — heat tone leading seg, pace token, dim countdown + absolute
+  // 4 zai windows — heat tone leading seg, pace token, dim countdown + absolute.
+  // Rotation: at NOW (bucket floor(NOW/5000) % 3 === 0) the zai group is the
+  // one provider block shown; GO and codex sit in the +5 s / +10 s buckets.
   windowRow("zai", `${acc("5hrs 16%/26%")}${dim(" (")}${ok("30m under")}${dim(" · ")}${dim("3h 42m")}${dim(" · 13:42")}${dim(")")}`),
   windowRow("zai", `${acc("7DAY 33%/31%")}${dim(" (")}${warn("3h 22m over")}${dim(" · ")}${dim("4d 19h")}${dim(" · Tue Nov 24 05:00")}${dim(")")}`),
-  // 5 opencode windows — MONTH is the anniversary window; 74% → warning heat
-  windowRow("opencode", `${acc("5hrs 8%/12%")}${dim(" (")}${ok("12m under")}${dim(" · ")}${dim("2h 24m")}${dim(" · 12:24")}${dim(")")}`),
-  windowRow("opencode", `${acc("7DAY 21%/19%")}${dim(" (")}${warn("1h 0m over")}${dim(" · ")}${dim("8d 0h")}${dim(" · Fri Nov 27 10:00")}${dim(")")}`),
-  windowRow("opencode", `${warn("MONTH 74%/60%")}${dim(" (")}${warn("2d 21h over")}${dim(" · ")}${dim("13d 0h")}${dim(" · Wed Dec 02 10:00")}${dim(")")}`),
-  // 6 versions — dim labels (accent null in tests) + dim values
+  // 5 versions — dim labels (accent null in tests) + dim values
   ` ${dim("󰚦")} ${[`${dim("omp")} ${dim("18.22.1")}`, `${dim("asl")} ${dim("0.1.0")}`, `${dim("tern")} ${dim("0.9.28")}`].join(sep)}`,
 ];
 
@@ -164,7 +162,8 @@ test("provider with no windows → its rows omitted (no placeholder row)", () =>
   const noZai = { ...snap, zai: { fetchedMs: 1, windows: [] } };
   const lines = renderRows(noZai, { theme, now: NOW });
   assert.equal(lines.filter((l) => l.includes(dim("zai"))).length, 0);
-  assert.equal(lines.filter((l) => l.includes(dim("opencode"))).length, 3);
+  // zai drops out of the cycle → GO (next in fixed order) renders in its bucket.
+  assert.equal(lines.filter((l) => l.includes(dim("GO"))).length, 3);
   const noBoth = { ...snap, zai: { windows: [] }, opencode: undefined };
   const lines2 = renderRows(noBoth, { theme, now: NOW });
   assert.equal(lines2.some((l) => l.includes("5hrs")), false);
@@ -172,19 +171,55 @@ test("provider with no windows → its rows omitted (no placeholder row)", () =>
   assert.equal(lines2.length, 3);
 });
 
-test("provider gate: active provider hides the other provider's rows", () => {
-  const zaiOnly = renderRows(snap, { theme, now: NOW, provider: "zai" });
-  assert.equal(zaiOnly.filter((l) => l.includes(dim("zai"))).length, 2);
-  assert.equal(zaiOnly.filter((l) => l.includes(dim("opencode"))).length, 0);
-  const ocOnly = renderRows(snap, { theme, now: NOW, provider: "opencode-go" });
-  assert.equal(ocOnly.filter((l) => l.includes(dim("zai"))).length, 0);
-  assert.equal(ocOnly.filter((l) => l.includes(dim("opencode"))).length, 3);
-  // opencode-zen deliberately excluded; unreadable provider (undefined) shows all.
-  const zen = renderRows(snap, { theme, now: NOW, provider: "opencode-zen" });
-  assert.equal(zen.filter((l) => l.includes(dim("zai"))).length, 0);
-  assert.equal(zen.filter((l) => l.includes(dim("opencode"))).length, 0);
-  assert.equal(zaiRelevant(undefined) && zaiRelevant("zai") && !zaiRelevant("opencode-go"), true);
-  assert.equal(opencodeRelevant(undefined) && opencodeRelevant("opencode-go") && !opencodeRelevant("zai") && !opencodeRelevant("opencode-zen"), true);
+test("rotation: provider block advances one group per 5 s bucket (zai → GO → codex)", () => {
+  const withCodex = { ...snap, codex: { fetchedMs: NOW, windows: [{ label: "5hrs", usagePct: 25, elapsedPct: 60, paceOverSec: -6300, resetMs: NOW + 7_200_000 }] } };
+  const at = (now: number): string => renderRows(withCodex, { theme, now }).filter((l) => l.includes(dim("󰚯"))).map((l) => l.trim()).join("|");
+  // NOW bucket ≡ 0 → zai; +5 s → GO; +10 s → codex. One provider block per render.
+  assert.match(at(NOW), /zai/);
+  assert.doesNotMatch(at(NOW), /GO|codex/);
+  assert.match(at(NOW + 5000), /GO/);
+  assert.doesNotMatch(at(NOW + 5000), /zai|codex/);
+  assert.match(at(NOW + 10000), /codex/);
+  assert.doesNotMatch(at(NOW + 10000), /zai|GO/);
+  // Wall-clock aligned: the same instant always lands on the same group, and
+  // the cycle wraps after the last bucket (compare the provider label only —
+  // countdowns move with the clock, the selected provider does not).
+  const prov = (now: number): string | undefined => renderRows(withCodex, { theme, now }).find((l) => l.includes(dim("zai")) || l.includes(dim("GO")) || l.includes(dim("codex")))?.match(/zai|GO|codex/)?.[0];
+  assert.equal(prov(NOW + 15000), prov(NOW));
+});
+
+test("rotation: stale codex drops out of the cycle", () => {
+  const withCodex = { ...snap, codex: { fetchedMs: NOW - 360_001, windows: [{ label: "5hrs", usagePct: 25, elapsedPct: 60, paceOverSec: -6300, resetMs: NOW + 7_200_000 }] } };
+  // Cycle covers zai/GO only: NOW → zai, NOW+5000 → GO, NOW+10000 wraps to zai.
+  assert.match(renderRows(withCodex, { theme, now: NOW + 10000 }).join("\n"), /zai/);
+  assert.equal(renderRows(withCodex, { theme, now: NOW + 10000 }).some((l) => l.includes(dim("codex"))), false);
+  // Freshness is codex's own fetchedMs, not the snapshot clock.
+  const freshCodex = { ...snap, codex: { fetchedMs: NOW, windows: [{ label: "5hrs", usagePct: 25, elapsedPct: 60, paceOverSec: -6300, resetMs: NOW + 7_200_000 }] } };
+  assert.match(renderRows(freshCodex, { theme, now: NOW + 10000 }).join("\n"), /codex/);
+});
+
+test("rotation: per-provider toggles drop providers from the cycle", () => {
+  // zai off → cycle runs GO/codex; NOW lands on GO (first remaining group).
+  const zaiOff = renderRows(snap, { theme, now: NOW, rotate: { zai: false } });
+  assert.equal(zaiOff.some((l) => l.includes(dim("zai"))), false);
+  assert.equal(zaiOff.filter((l) => l.includes(dim("GO"))).length, 3);
+  // "off" string form behaves like false.
+  assert.equal(renderRows(snap, { theme, now: NOW, rotate: { zai: "off" } }).some((l) => l.includes(dim("zai"))), false);
+  // Single remaining provider → always that provider, any bucket.
+  for (const now of [NOW, NOW + 5000, NOW + 10000]) {
+    const goOnly = renderRows(snap, { theme, now, rotate: { zai: false, codex: false } });
+    assert.equal(goOnly.filter((l) => l.includes(dim("GO"))).length, 3);
+    assert.equal(goOnly.some((l) => l.includes(dim("zai"))), false);
+  }
+});
+
+test("rotateOn: undefined/true/'on' → on; false/'off' → off", () => {
+  assert.equal(rotateOn(undefined), true);
+  assert.equal(rotateOn(true), true);
+  assert.equal(rotateOn("on"), true);
+  assert.equal(rotateOn(1 as unknown as boolean), true);
+  assert.equal(rotateOn(false), false);
+  assert.equal(rotateOn("off"), false);
 });
 
 const codexFixture = {
@@ -196,33 +231,31 @@ const codexFixture = {
   details: { planType: "plus", creditBalance: "12.5", resetCredits: 0 },
 };
 
-function codexRows(now: number, provider?: string): string[] {
+function codexRows(now: number): string[] {
+  // Rotation: codex sits in the +10 s bucket; stale rows are also gated on its
+  // own fetchedMs (6 min max age), independent of the snapshot clock.
   const input = parseSnapshot(JSON.stringify({ "asl/snapshot": { ...snap, updatedMs: now, codex: codexFixture } }));
   assert.ok(input);
-  return renderRows(input, { theme, now, provider }).filter((line) => line.includes(dim("codex")));
+  return renderRows(input, { theme, now }).filter((line) => line.includes(dim("codex")));
 }
 
 test("Codex renders both quota windows without billing details", () => {
-  for (const provider of ["openai-codex", "codex", undefined]) {
-    const rows = codexRows(NOW, provider);
-    assert.deepEqual(rows, [
-      windowRow("codex", `${acc("5hrs 25%/60%")}${dim(" (")}${ok("1h 45m under")}${sep}${dim("2h 0m")}${dim(" · 12:00")}${dim(")")}`),
-      windowRow("codex", `${acc("7DAY 0%/10%")}${dim(" (")}${ok("16h 48m under")}${sep}${dim("6d 7h")}${dim(" · Wed Nov 25 17:12")}${dim(")")}`),
-    ]);
-  }
+  const rows = codexRows(NOW + 10_000);
+  assert.deepEqual(rows, [
+    windowRow("codex", `${acc("5hrs 25%/60%")}${dim(" (")}${ok("1h 45m under")}${sep}${dim("1h 59m")}${dim(" · 12:00")}${dim(")")}`),
+    windowRow("codex", `${acc("7DAY 0%/10%")}${dim(" (")}${ok("16h 48m under")}${sep}${dim("6d 7h")}${dim(" · Wed Nov 25 17:12")}${dim(")")}`),
+  ]);
   const input = parseSnapshot(JSON.stringify({ "asl/snapshot": { ...snap, codex: codexFixture } }));
   assert.ok(input?.codex);
   assert.equal("details" in input.codex, false);
 });
 
-test("Codex quota does not render on API-key OpenAI or OpenCode Go", () => {
-  assert.deepEqual(codexRows(NOW, "openai"), []);
-  assert.deepEqual(codexRows(NOW, "opencode-go"), []);
-});
-
 test("Codex quota expires against its own timestamp, not the snapshot clock", () => {
-  assert.equal(codexRows(NOW + 360_000, "openai-codex").length, 2);
-  assert.deepEqual(codexRows(NOW + 360_001, "openai-codex"), []);
+  // NOW + 355 s is still fresh (≤ 6 min) AND lands in the codex rotation bucket
+  // (offset ≡ +10 s mod 15 s). NOW + 370 s is past the max age AND still in a
+  // codex bucket — codex drops out of the cycle instead of rendering stale.
+  assert.equal(codexRows(NOW + 355_000).length, 2);
+  assert.deepEqual(codexRows(NOW + 370_001), []);
 });
 
 test("escalation band: next prayer inside escalateMinutes tints warning", () => {
@@ -378,4 +411,47 @@ test("snapshotPath ladder: TERN_CONFIG_DIR → darwin → linux XDG → win32", 
   const real = snapshotPath();
   assert.equal(typeof real, "string");
   assert.match(real, /plugin-data\/agent-statusline\/kv\.json$/);
+});
+
+test("configPath shares the snapshot ladder, kv.json → config.json", () => {
+  const C = "plugin-data/agent-statusline/config.json";
+  assert.equal(configPath({ TERN_CONFIG_DIR: "/cfg" }, "darwin", "/h"), `/cfg/${C}`);
+  assert.equal(configPath({}, "darwin", "/h"), `/h/Library/Application Support/Tern/${C}`);
+  assert.equal(configPath({ XDG_STATE_HOME: "/s" }, "linux", "/h"), `/s/tern/${C}`);
+  assert.equal(configPath({}, "win32", "/h"), `/h/AppData/Local/Tern/${C}`);
+});
+
+test("parseRotateConfig: absent/garbled → all on; rot* keys parse to the rotate shape", () => {
+  assert.deepEqual(parseRotateConfig(null), {});
+  assert.deepEqual(parseRotateConfig("{not json"), {});
+  assert.deepEqual(parseRotateConfig("[]"), {});
+  assert.deepEqual(parseRotateConfig("{}"), {});
+  assert.deepEqual(parseRotateConfig(JSON.stringify({ rotZai: false })), { zai: false });
+  assert.deepEqual(parseRotateConfig(JSON.stringify({ rotOpen: "off", rotCodex: false })), { opencode: "off", codex: false });
+  // Unknown keys ignored; truthy forms carried through (rotateOn decides).
+  assert.deepEqual(parseRotateConfig(JSON.stringify({ rotZai: true, junk: 1 })), { zai: true });
+});
+
+test("reader: config.json mtime poll feeds rotate() into renders", () => {
+  const dir = mkdtempSync(join(tmpdir(), "asl-cfg-"));
+  const kv = join(dir, "kv.json");
+  const cfg = join(dir, "config.json");
+  const reader = createSnapshotReader({ path: kv, configPath: cfg });
+  reader.poll();
+  assert.deepEqual(reader.rotate(), {}); // absent config → all on
+  writeFileSync(kv, readFileSync(FIXTURE_PATH, "utf8"));
+  writeFileSync(cfg, JSON.stringify({ rotZai: false }));
+  reader.poll();
+  assert.deepEqual(reader.rotate(), { zai: false });
+  const lines = renderRows(reader.current()!, { theme, now: NOW, rotate: reader.rotate() });
+  assert.equal(lines.some((l) => l.includes(dim("zai"))), false);
+  // Garbled rewrite → fail-soft back to all-on (absent semantics), not a throw.
+  writeFileSync(cfg, "{not json");
+  reader.poll();
+  assert.deepEqual(reader.rotate(), {});
+  // Config deleted → all-on again.
+  unlinkSync(cfg);
+  reader.poll();
+  assert.deepEqual(reader.rotate(), {});
+  rmSync(dir, { recursive: true, force: true });
 });

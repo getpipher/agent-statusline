@@ -73,6 +73,7 @@ Codex data older than six minutes is hidden, even when Tern is not running.
 | Refresh | — | Force quota/deen polls on the next host tick |
 | Set Keys / Set OpenCode Go Key | — | Store quota keys (one or both prompts; keys file verified before success) |
 | Config | — | Set config values (city, country, method, escalateMinutes, zaiPollMs, opencodePollMs) |
+| Rotate Subs | — | Choose which providers (zai, GO, codex) join the 5s quota rotation (on/off per provider, default all on) |
 | Debug | — | Copy the snapshot JSON (incl. agent model strings) to the clipboard |
 
 ## The omp renderer
