@@ -12,10 +12,12 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 | Tern plugin (`asl` in Tern panel) | **0.2.10** | `plugin.toml:4` + `host.luau:129` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
 | Repo root package | 0.1.0 (dead) | `package.json` (`"private"`) | Never published; ignore |
 
-**Status 2026-12-15: bumped to 0.2.10 in working tree, NOT yet tagged/published/released.**
-Both surfaces were bumped in lockstep in the same working-tree change (next patch:
-`session_switch` fix + regenerated Tern defs/comments + this ledger). No tag, npm
-publish, or GitHub Release has been made for 0.2.10; release remains RECTOR's call.
+**Status 2026-12-15: 0.2.10 RELEASED — annotated tag `v0.2.10` (`150039f`) on
+`e31c76e` (2026-12-15 +0700), after the Tern 0.9.56 re-pin (`e31c76e`).**
+Both surfaces shipped in lockstep (`session_switch` fix + pin-drift warning +
+Tern 0.9.56 re-pin with byte-identical defs). `release.yml` run 49421087937
+passed the lockstep guard, typecheck, and tests, then published to npm
+(`@getpipher/agent-statusline@0.2.10`, `latest`) and cut the GitHub Release.
 
 **History:** the surfaces drifted before this unification — renderer released at
 0.2.9 (`e253a16`, 2026-12-13) while the Tern plugin stayed frozen at 0.2.3 since
