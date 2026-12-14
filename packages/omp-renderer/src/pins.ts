@@ -3,4 +3,4 @@
 // keep in sync with VERSIONS.md; sync is enforced by test/pins.test.ts
 // (release-blocking) and scripts/check-pins.sh (pins-sync check).
 export const OMP_PIN = "19.6.1";
-export const TERN_PIN = "0.9.55";
+export const TERN_PIN = "0.9.56";

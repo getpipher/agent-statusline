@@ -39,14 +39,14 @@ Where each `asl X.Y.Z` stamp comes from:
 | Host | Last verified/pinned | Audited 2026-12-15 | Verdict |
 |---|---|---|---|
 | omp | 19.2.1 at last release (probe-verified 2026-11-28, `7e23ace`); 19.6.1 pins updated at `src/theme-inputs.ts:3,6` and `src/render.ts:29-45` (2026-12-15) — `test/theme-inputs.test.ts:4,28` remains intentionally 19.2.1-faithful compatibility characterization, not re-pinned | **19.6.1 (audited 2026-12-15)** | Compatible; one hardening landed in tree (see §3) |
-| Tern | `tern.d.luau` previously generated 2026-11-19 (`c457f1f`) | **0.9.55 (`201d3ca`), audited 2026-12-15; `tern.d.luau` regenerated 2026-12-15** | Compatible; defs regen only (see §3) |
+| Tern | `tern.d.luau` previously generated 2026-11-19 (`c457f1f`) | **0.9.56 (`81db04d`), audited 2026-12-15; `tern.d.luau` regenerated 2026-12-15 (byte-identical to 0.9.55 defs)** | Compatible; re-pin only (see §3) |
 
 Machine-readable pins (consumed by `scripts/check-pins.sh` — exactly one
 `omp_pin=` / `tern_pin=` line each; keep in sync with the table above):
 
 ```text
 omp_pin=19.6.1
-tern_pin=0.9.55
+tern_pin=0.9.56
 ```
 
 These pins are mirrored in `packages/omp-renderer/src/pins.ts` (`OMP_PIN` /
@@ -71,6 +71,7 @@ tern plugin types diff   # or regenerate and `git diff tern.d.luau`
 |---|---|---|
 | omp 19.2.1 → 19.6.1 | Compatible. Facade only gains `italics`; `fg("text")` now returns truecolor (cosmetic accent-shift risk via collision hues); `model_select` listener is dead but harmless. **One potentially-breaking item:** docs say widgets are removed on `/new`, `/resume`, `switchSession` and must re-register in `session_switch` — previous code registered only in `session_start` behind a `started` guard. | `session_switch` re-register hardening **landed in working tree 2026-12-15** (not yet released); version-pin comments updated to omp 19.6.1 |
 | Tern Nov-19 defs → 0.9.55 | Compatible. Every used API is signature-identical or purely additive (`kv`, `plugin.data`, `fs`, chrome/widget/command, `timer`/`now`, `process.run`/`fetch`/`json`/`getenv`, `cx.agents`/`pane.list`/`block.define`, `schema = 1`). `tern.runtime.os` unused in code. Live plugin: ready, no problems, all pollers fresh. | Regenerate `tern.d.luau`; correct stale kv comments. **File bridge retained:** 0.9.55 kv still has a whole-file-rewrite rename race (later rename wins), and live `asl/keys` never lands while `keys.json` does — so the read-back-verified file bridge stays justified; simplification is not. |
+| Tern 0.9.55 → 0.9.56 | Compatible; no change. `tern plugin types` regenerated defs are **byte-identical** to the 0.9.55 repo defs (sha256 `033c7a5f…`), so every used API (`kv`, `plugin.data`, `fs`, chrome/widget/command, `timer`/`now`, `process.run`/`fetch`/`json`/`getenv`, `cx.agents`/`pane.list`/`block.define`, `schema = 1`) is present with identical signatures. Live plugin ready, no problems; `luau-analyze window.luau` shows exactly the known 5 non-tern warnings; snapshot pollers populated, errors empty. | Re-pin only: `TERN_PIN`/`tern_pin=` → 0.9.56 (2026-12-15). No executable-code change. |
 
 ## 4. Future-update procedure
 
