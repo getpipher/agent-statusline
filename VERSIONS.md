@@ -27,7 +27,7 @@ enforced by the `release.yml` tag guard (tag == renderer `package.json` ==
 Where each `asl X.Y.Z` stamp comes from:
 
 - **omp pane:** `packages/omp-renderer/src/versions.ts:76-85` reads the
-  renderer `package.json` version at runtime; rendered by `render.ts:224`.
+  renderer `package.json` version at runtime; rendered by `render.ts:229-233`.
 - **Tern panel:** `host.luau:308-312` footer is `"asl " .. PLUGIN_VERSION`
   (plus live `tern --version` output when available).
 - **`window.luau`:** no version stamp anywhere.

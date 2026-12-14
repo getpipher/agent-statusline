@@ -7,6 +7,9 @@
 // src/index.ts): 19.6.1 emits session_start only at runner init, but
 // late-bind replay of the stored session_start makes a bare rebind unsafe.
 import { test } from "node:test";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import agentStatusline from "../src/index.ts";
 
@@ -30,7 +33,7 @@ interface FakeCtx {
 
 let nextTimerId = 1;
 
-function makeCtx(sessionName: string): FakeCtx {
+function makeCtx(sessionName: string, opts: { omitClearTimer?: boolean; throwingClearTimer?: boolean } = {}): FakeCtx {
   const fake: FakeCtx = {
     setWidgetCalls: [],
     factories: [],
@@ -61,11 +64,16 @@ function makeCtx(sessionName: string): FakeCtx {
       fake.active.add(timer);
       return timer;
     },
-    clearTimer: (handle: unknown) => {
-      const timer = handle as FakeTimer;
-      fake.cleared.push(timer);
-      fake.active.delete(timer);
-    },
+    ...(opts.omitClearTimer
+      ? {}
+      : {
+          clearTimer: (handle: unknown) => {
+            if (opts.throwingClearTimer) throw new Error("clearTimer boom");
+            const timer = handle as FakeTimer;
+            fake.cleared.push(timer);
+            fake.active.delete(timer);
+          },
+        }),
   };
   return fake;
 }
@@ -179,4 +187,85 @@ test("session_switch before any session_start starts exactly once", () => {
   assert.strictEqual(next.setWidgetCalls.length, 1);
   assert.strictEqual(only.cleared.length, 1, "second switch clears the first timer");
   assert.strictEqual(next.timers.length, 1);
+});
+
+test("ctx with setInterval but no clearTimer falls back to clearable global timer", () => {
+  const realSetInterval = globalThis.setInterval;
+  const realClearInterval = globalThis.clearInterval;
+  const globalArmed: { unref?: () => void }[] = [];
+  const globalCleared: unknown[] = [];
+  globalThis.setInterval = ((_fn: () => void, _ms: number) => {
+    const handle = { unref: () => {} };
+    globalArmed.push(handle);
+    return handle;
+  }) as unknown as typeof setInterval;
+  globalThis.clearInterval = ((handle: unknown) => {
+    globalCleared.push(handle);
+  }) as unknown as typeof clearInterval;
+  try {
+    const { pi, handlers } = makePi();
+    agentStatusline(pi);
+    const partial = makeCtx("partial-ctx", { omitClearTimer: true });
+    fire(handlers, "session_start", partial.ctx);
+    assert.strictEqual(partial.timers.length, 0, "setInterval without clearTimer must not arm via ctx (unclearable)");
+    assert.strictEqual(globalArmed.length, 1, "must fall back to the global timer");
+
+    const second = makeCtx("second-session");
+    fire(handlers, "session_switch", second.ctx);
+    assert.deepStrictEqual(globalCleared, globalArmed, "rebind must clear the global fallback handle");
+    assert.strictEqual(second.timers.length, 1, "rebind arms exactly one timer on the new ctx");
+    assert.strictEqual(second.active.size, 1);
+  } finally {
+    globalThis.setInterval = realSetInterval;
+    globalThis.clearInterval = realClearInterval;
+  }
+});
+
+test("clearTimer throwing during disarm still leaves exactly one active timer on the new ctx", () => {
+  const { pi, handlers } = makePi();
+  agentStatusline(pi);
+  const first = makeCtx("throwing-ctx", { throwingClearTimer: true });
+  fire(handlers, "session_start", first.ctx);
+  assert.strictEqual(first.active.size, 1);
+
+  const second = makeCtx("second-session");
+  fire(handlers, "session_switch", second.ctx); // must not throw
+  assert.strictEqual(second.timers.length, 1, "switch arms exactly one timer on the new ctx despite clear throw");
+  assert.strictEqual(second.active.size, 1);
+});
+
+test("repeat bind polls the snapshot before re-rendering (fresh data without a tick)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "asl-poll-test-"));
+  const prevEnv = process.env.TERN_CONFIG_DIR;
+  process.env.TERN_CONFIG_DIR = dir;
+  try {
+    const { pi, handlers } = makePi();
+    agentStatusline(pi);
+    const first = makeCtx("first-session");
+    fire(handlers, "session_start", first.ctx);
+    const firstComponent = first.factories[0]?.(null, themeStub);
+    assert.ok(firstComponent);
+    assert.deepStrictEqual(firstComponent.render(), [], "no snapshot file yet → zero rows");
+
+    // Snapshot lands after first paint; no tick fires.
+    const pluginData = join(dir, "plugin-data", "agent-statusline");
+    mkdirSync(pluginData, { recursive: true });
+    writeFileSync(
+      join(pluginData, "kv.json"),
+      JSON.stringify({ "asl/snapshot": { seq: 7, updatedMs: Date.now() } }),
+    );
+
+    const second = makeCtx("second-session");
+    fire(handlers, "session_switch", second.ctx);
+    const secondComponent = second.factories[0]?.(null, themeStub);
+    assert.ok(secondComponent, "switch registration must supply a widget factory");
+    assert.ok(
+      secondComponent.render().length > 0,
+      "repeat bind must reader.poll() before renderWidget so new data shows immediately",
+    );
+  } finally {
+    if (prevEnv === undefined) delete process.env.TERN_CONFIG_DIR;
+    else process.env.TERN_CONFIG_DIR = prevEnv;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

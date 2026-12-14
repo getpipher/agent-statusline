@@ -5,7 +5,7 @@
 // pass claimed; ui.setWidget and sessionManager are likewise compatible on
 // 19.6.1): facade keys name/dark/depth/symbols/json (+ italics); fg() emits
 // truecolor 38;2 per token and unknown tokens (e.g. "info") throw. Change
-// throw. Change vs 19.2.1: fg("text") now emits truecolor (#cdd6f4) instead
+// vs 19.2.1: fg("text") now emits truecolor (#cdd6f4) instead
 // of plain text, so it enters the collision hues (cosmetic accent shift
 // possible). Every probe below stays defensive against throwing/plain-text
 // tokens either way. Scope: dark surfaces only — `dark !== true` degrades

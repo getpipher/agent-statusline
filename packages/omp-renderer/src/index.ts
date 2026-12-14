@@ -133,10 +133,9 @@ export default function agentStatusline(pi: SlApi): void {
       reader.poll();
       renderWidget();
     };
-    if (typeof slCtx.setInterval === "function") {
+    if (typeof slCtx.setInterval === "function" && typeof slCtx.clearTimer === "function") {
       timerHandle = slCtx.setInterval(tick, POLL_MS);
-      timerClear =
-        typeof slCtx.clearTimer === "function" ? (handle: unknown) => slCtx.clearTimer?.(handle) : null;
+      timerClear = (handle: unknown) => slCtx.clearTimer?.(handle);
     } else {
       const t = setInterval(tick, POLL_MS);
       t.unref?.();
@@ -188,6 +187,7 @@ export default function agentStatusline(pi: SlApi): void {
       start(slCtx);
       return;
     }
+    reader.poll();
     renderWidget();
     armTimer(slCtx);
   }
