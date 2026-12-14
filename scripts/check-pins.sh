@@ -74,6 +74,27 @@ probe() {
 probe omp "$OMP_BIN" "$(pin_value omp_pin)"
 probe tern "$TERN_BIN" "$(pin_value tern_pin)"
 
+# pins-sync: src/pins.ts must mirror the VERSIONS.md machine block (the
+# runtime drift warning compares against pins.ts; test/pins.test.ts is the
+# release-blocking enforcement, this is the secondary copy). Read-only.
+pins_ts="$REPO_DIR/packages/omp-renderer/src/pins.ts"
+omp_ts_pin=""
+tern_ts_pin=""
+if [ -f "$pins_ts" ]; then
+  omp_ts_pin=$(sed -n 's/.*OMP_PIN[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$pins_ts" | head -n 1)
+  tern_ts_pin=$(sed -n 's/.*TERN_PIN[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$pins_ts" | head -n 1)
+fi
+omp_md_pin=$(pin_value omp_pin)
+tern_md_pin=$(pin_value tern_pin)
+printf 'pins-sync: VERSIONS omp_pin=%s tern_pin=%s pins.ts OMP_PIN=%s TERN_PIN=%s' \
+  "${omp_md_pin:-none}" "${tern_md_pin:-none}" "${omp_ts_pin:-none}" "${tern_ts_pin:-none}"
+if [ -n "$omp_md_pin" ] && [ -n "$tern_md_pin" ] && [ "$omp_md_pin" = "$omp_ts_pin" ] && [ "$tern_md_pin" = "$tern_ts_pin" ]; then
+  printf ' OK\n'
+else
+  printf ' MISMATCH\n'
+  failures=$((failures + 1))
+fi
+
 # Lockstep surfaces (extraction mirrors .github/workflows/release.yml guard).
 renderer_ver=""
 plugin_ver=""
