@@ -27,18 +27,34 @@ jobs:
       # and the tag name is never checked — a mistagged push (e.g. v0.2.7 while
       # package.json still says 0.2.6) would skip npm publish (version already
       # out) and still mint a bogus GitHub Release. Fail fast on tag != version.
+      # Lockstep (2026-12-15): the tag must also match plugin.toml and
+      # host.luau PLUGIN_VERSION, so the Tern and renderer surfaces can
+      # never silently drift again (root cause of the 0.2.9-vs-0.2.3 split).
       # workflow_dispatch runs on a branch ref, so only tag pushes are validated.
-      - name: Validate tag matches package.json version
+      - name: Validate tag matches all version surfaces (lockstep)
         if: startsWith(github.ref, 'refs/tags/')
-        working-directory: packages/omp-renderer
         run: |
           set -u
-          ver=$(node -p "require('./package.json').version")
-          if [ "v$ver" != "${GITHUB_REF_NAME}" ]; then
-            echo "::error::tag ${GITHUB_REF_NAME} != package.json v$ver — bump packages/omp-renderer/package.json first, then re-tag"
-            exit 1
+          tag="${GITHUB_REF_NAME}"
+          expect="${tag#v}"
+          ver=$(node -p "require('./packages/omp-renderer/package.json').version")
+          plugin_ver=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' plugin.toml | head -n 1)
+          host_ver=$(sed -n 's/.*PLUGIN_VERSION[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' host.luau | head -n 1)
+          fail=0
+          if [ -z "$ver" ] || [ "v$ver" != "$tag" ]; then
+            echo "::error::tag $tag != package.json (packages/omp-renderer/package.json) v$ver (expected v$expect) — bump packages/omp-renderer/package.json first, then re-tag"
+            fail=1
           fi
-          echo "::notice::tag ${GITHUB_REF_NAME} == package.json v$ver"
+          if [ -z "$plugin_ver" ] || [ "$plugin_ver" != "$expect" ]; then
+            echo "::error::tag $tag != plugin.toml version '$plugin_ver' (expected '$expect') — bump plugin.toml to match, then re-tag"
+            fail=1
+          fi
+          if [ -z "$host_ver" ] || [ "$host_ver" != "$expect" ]; then
+            echo "::error::tag $tag != host.luau PLUGIN_VERSION '$host_ver' (expected '$expect') — bump PLUGIN_VERSION in host.luau to match, then re-tag"
+            fail=1
+          fi
+          if [ "$fail" -ne 0 ]; then exit 1; fi
+          echo "::notice::tag $tag == package.json v$ver == plugin.toml $plugin_ver == host.luau PLUGIN_VERSION $host_ver (lockstep)"
 
       - uses: pnpm/action-setup@v4
 

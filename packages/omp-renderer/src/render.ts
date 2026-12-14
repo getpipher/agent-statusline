@@ -25,15 +25,24 @@ export function fmtTokens(t: number): string {
 
 // --- omp extension API (structural; no host import — copied from omp-statusline) ---
 export interface SlTheme {
-  // omp theme instance handed to widget factories (probe-verified): fg(token, text)
-  // returns theme-colored ANSI — success/warning/error/accent/dim/text…
+  // omp theme instance handed to widget factories (API probe-verified on
+  // omp 19.6.1, 2026-12-15): fg(token, text) returns theme-colored ANSI —
+  // success/warning/error/accent/dim/text…
   fg(token: string, text: string): string;
   // Theme-derived accent inputs (mirrors omp's Theme.sessionAccentInputs getter).
-  // omp ≥ 19.2 dropped it from the widget facade (probe-verified 19.2.1 keys:
-  // name/dark/depth/symbols/json); index.ts falls back to deriveAccentInputs
-  // (theme-inputs.ts), which reads `dark` off this same facade.
+  // omp ≥ 19.2 dropped it from the widget facade (probe-verified 19.6.1 keys:
+  // name/dark/depth/symbols/json, plus italics); index.ts falls back to
+  // deriveAccentInputs (theme-inputs.ts), which reads `dark` off this same
+  // facade. API-compatible with the 19.2.1 facade (7e23ace, 2026-11-28),
+  // which this supersedes as the pin; no visual/pixel accent pass claimed.
+  // The other surfaces this pin covers — ui.setWidget registration and the
+  // sessionManager facade (getSessionName/getCwd) — are likewise compatible
+  // on 19.6.1 (probe-verified 2026-12-15).
+  // Note: fg("text") is truecolor on 19.6.1 (it was uncolorized on 19.2.1),
+  // so #cdd6f4 now enters the collision hues — a cosmetic accent shift is
+  // possible, not a contract change.
   sessionAccentInputs?: SessionAccentInputs;
-  // Surface mode flag carried by the live 19.2.1 widget facade; absent →
+  // Surface mode flag carried by the live 19.6.1 widget facade; absent →
   // deriveAccentInputs degrades to undefined (dim accent).
   dark?: boolean;
 }
