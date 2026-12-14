@@ -2,8 +2,11 @@
 -- API-key ladder for the quota pollers (host reads; the window half stores).
 -- Resolution order:
 --   1. tern.kv "asl/keys" — {zai="…", opencode="…"}, the designed window→host
---      bridge. The window half's tern.kv writes have never been observed
---      landing in the host's persisted store, so this rung is best-effort.
+--      bridge. tern.kv is a shared whole-file rewrite (later rename wins,
+--      per Tern docs), so window writes race the host's rewrite instead of
+--      never landing: asl/config and asl/refresh-request have landed via
+--      window kv, but asl/keys has NOT been observed in the persisted
+--      store — this rung stays best-effort.
 --   2. Keys FILE — <tern.plugin.data>/keys.json (the dir that holds kv.json),
 --      written by the window half alongside the kv write and read back to
 --      verify. The channel callers bet on; M.store returns whether it landed.
@@ -28,11 +31,13 @@ local function keysFilePath(): string
 	return ""
 end
 
--- Window-side entry point: the designed kv write (best-effort — it may
--- silently not reach the host's store), then the keys file ALWAYS, and the
--- file write is self-verifying: read back, decode, compare every member.
+-- Window-side entry point: the designed kv write (best-effort — the shared
+-- whole-file rewrite can lose the rename race to a host write; asl/keys in
+-- particular has not been observed landing), then the keys file ALWAYS, and
+-- the file write is self-verifying: read back, decode, compare every member.
 -- Returns true only when the file provably holds the payload, so callers can
--- gate their success toast on a channel that demonstrably landed.
+-- gate their success toast on a channel that demonstrably landed — the
+-- verified file bridge remains load-bearing despite kv sometimes landing.
 function M.store(keys: any): boolean
 	pcall(tern.kv.set, "asl/keys", keys)
 	local path = keysFilePath()

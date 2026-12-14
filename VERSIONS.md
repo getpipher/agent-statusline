@@ -1,0 +1,91 @@
+# VERSIONS — footprint & host-pin ledger
+
+Durable ledger for diffing future omp/Tern upgrades against last-pinned state.
+Baseline: 2026-12-15 drift audit at HEAD `v0.2.9` (`e253a16`, 2026-12-13).
+Dates are local (+0700) unless noted. No secret values belong in this file.
+
+## 1. Current release matrix
+
+| Surface | Version | Source of truth | How it ships |
+|---|---|---|---|
+| omp renderer (`asl` in omp pane) | **0.2.10** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
+| Tern plugin (`asl` in Tern panel) | **0.2.10** | `plugin.toml:4` + `host.luau:129` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
+| Repo root package | 0.1.0 (dead) | `package.json` (`"private"`) | Never published; ignore |
+
+**Status 2026-12-15: bumped to 0.2.10 in working tree, NOT yet tagged/published/released.**
+Both surfaces were bumped in lockstep in the same working-tree change (next patch:
+`session_switch` fix + regenerated Tern defs/comments + this ledger). No tag, npm
+publish, or GitHub Release has been made for 0.2.10; release remains RECTOR's call.
+
+**History:** the surfaces drifted before this unification — renderer released at
+0.2.9 (`e253a16`, 2026-12-13) while the Tern plugin stayed frozen at 0.2.3 since
+2026-11-19 (`c457f1f`), untouched by releases v0.2.4–v0.2.9 (renderer-only fixes).
+**Decision (2026-12-15, adopted):** single lockstep version across both surfaces,
+enforced by the `release.yml` tag guard (tag == renderer `package.json` ==
+`plugin.toml` == `host.luau` `PLUGIN_VERSION`), replacing sync-by-comment.
+
+Where each `asl X.Y.Z` stamp comes from:
+
+- **omp pane:** `packages/omp-renderer/src/versions.ts:76-85` reads the
+  renderer `package.json` version at runtime; rendered by `render.ts:224`.
+- **Tern panel:** `host.luau:308-312` footer is `"asl " .. PLUGIN_VERSION`
+  (plus live `tern --version` output when available).
+- **`window.luau`:** no version stamp anywhere.
+- **Snapshot (`asl/snapshot` kv):** no version field — the two halves never
+  agree on a protocol version; each surface reports only its own number.
+
+## 2. Host pin ledger
+
+| Host | Last verified/pinned | Audited 2026-12-15 | Verdict |
+|---|---|---|---|
+| omp | 19.2.1 at last release (probe-verified 2026-11-28, `7e23ace`); 19.6.1 pins updated at `src/theme-inputs.ts:3,6` and `src/render.ts:29-45` (2026-12-15) — `test/theme-inputs.test.ts:4,28` remains intentionally 19.2.1-faithful compatibility characterization, not re-pinned | **19.6.1 (audited 2026-12-15)** | Compatible; one hardening landed in tree (see §3) |
+| Tern | `tern.d.luau` previously generated 2026-11-19 (`c457f1f`) | **0.9.55 (`201d3ca`), audited 2026-12-15; `tern.d.luau` regenerated 2026-12-15** | Compatible; defs regen only (see §3) |
+
+Identify live binaries before diffing:
+
+```sh
+omp --version
+tern --version
+tern plugin types diff   # or regenerate and `git diff tern.d.luau`
+```
+
+## 3. Audit verdict summary (2026-12-15)
+
+| Host | 19.2.1/Nov-19 → current | Action |
+|---|---|---|
+| omp 19.2.1 → 19.6.1 | Compatible. Facade only gains `italics`; `fg("text")` now returns truecolor (cosmetic accent-shift risk via collision hues); `model_select` listener is dead but harmless. **One potentially-breaking item:** docs say widgets are removed on `/new`, `/resume`, `switchSession` and must re-register in `session_switch` — previous code registered only in `session_start` behind a `started` guard. | `session_switch` re-register hardening **landed in working tree 2026-12-15** (not yet released); version-pin comments updated to omp 19.6.1 |
+| Tern Nov-19 defs → 0.9.55 | Compatible. Every used API is signature-identical or purely additive (`kv`, `plugin.data`, `fs`, chrome/widget/command, `timer`/`now`, `process.run`/`fetch`/`json`/`getenv`, `cx.agents`/`pane.list`/`block.define`, `schema = 1`). `tern.runtime.os` unused in code. Live plugin: ready, no problems, all pollers fresh. | Regenerate `tern.d.luau`; correct stale kv comments. **File bridge retained:** 0.9.55 kv still has a whole-file-rewrite rename race (later rename wins), and live `asl/keys` never lands while `keys.json` does — so the read-back-verified file bridge stays justified; simplification is not. |
+
+## 4. Future-update procedure
+
+On any asl release **or** omp/Tern host upgrade, work through this list and
+update §1–§2 in the same change:
+
+- [ ] **Version numbers (lockstep):** bump ALL THREE version surfaces plus this
+      file in ONE commit: renderer `packages/omp-renderer/package.json:3`,
+      `plugin.toml:4`, and `host.luau:129` `PLUGIN_VERSION`, then tag `vX.Y.Z`.
+      The `release.yml` tag guard fails the release if tag != any surface, so
+      drift cannot ship silently (adopted 2026-12-15, replacing the earlier
+      pending/sync-by-comment state).
+- [ ] **Re-pin hosts:** record omp/Tern versions with date + commit beside
+      the existing pin comments; update the table in §2.
+- [ ] **Regen Tern defs:** regenerate `tern.d.luau`, diff it, and confirm
+      every used API is still present with the same signature.
+- [ ] **Re-probe omp theme facade:** `fg()` tokens incl. `text`, `dark`
+      flag, facade key set (expected: `name/dark/depth/symbols/json`, plus
+      `italics` since 19.6.x). Note: homebrew `luau-analyze` cannot parse
+      the shipped defs — expect the known 5-warning `window.luau` baseline,
+      no new ones.
+- [ ] **Re-probe sessionManager enumerability:** `Object.keys()` is
+      `[onEntryAppended]`; `getSessionName`/`getCwd` live non-enumerable on
+      the prototype — code must not rely on enumeration.
+- [ ] **Widget lifetime:** confirm the widget survives `/new`, `/resume`,
+      and session switch (re-register on `session_switch` if removed).
+- [ ] **kv landing test:** toggle Rotate Subs via the palette, verify
+      `asl/config` in kv and `config.json` agree, then **restore** the
+      original setting. Never test with keys; `asl/keys` absence is the
+      known file-bridge justification, not a regression.
+- [ ] **Checks:** `pnpm -C packages/omp-renderer typecheck` and
+      `pnpm -C packages/omp-renderer test:run` green; confirm the pane
+      `asl` stamp matches the renderer version actually installed
+      (`~/.omp/plugins/node_modules`), not just the repo.

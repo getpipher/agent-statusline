@@ -1,9 +1,12 @@
 --!strict
 -- Window→host command channel for config and manual refresh.
--- tern.kv writes from the window VM have never been observed landing in the
--- host's persisted store (same diagnosis as lib/keys.luau), so both commands
--- ALSO write a read-back-verified file in <tern.plugin.data> (the dir holding
--- kv.json). Config reads that file first so stale kv cannot mask newer values;
+-- tern.kv is shared by both halves as a whole-file rewrite (later rename
+-- wins, per Tern docs); window writes race the host's rewrite rather than
+-- never landing — asl/config and asl/refresh-request have been observed
+-- landing via window kv, while asl/keys (lib/keys.luau) has not. So both
+-- commands ALSO write a read-back-verified file in <tern.plugin.data>
+-- (the dir holding kv.json), which remains the load-bearing channel.
+-- Config reads that file first so stale kv cannot mask newer values;
 -- refresh returns the max of both rungs so a kv-only stamp still forces a poll
 -- when the file write failed.
 -- Every native call is pcall'd; no lookup here raises.

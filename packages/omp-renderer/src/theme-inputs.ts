@@ -1,11 +1,16 @@
 // src/theme-inputs.ts — rebuilds omp's `Theme.sessionAccentInputs` from the
 // widget-theme facade omp ≥ 19.2 still hands widget factories (issue #10: the
-// getter itself was dropped). Probe-verified live 19.2.1 facade: keys are
-// name/dark/depth/symbols/json; fg() emits truecolor 38;2 per token, unknown
-// tokens (e.g. "info") throw, "text" is not colorized — every probe below is
-// defensive against both. Scope: dark surfaces only — `dark !== true`
-// degrades to undefined inputs → dim, the pre-bridge look (never guessed
-// colors). No caching — a handful of cheap string probes per render.
+// getter itself was dropped). API probe-verified on omp 19.6.1, 2026-12-15
+// (superseding the 19.2.1 pin, 7e23ace 2026-11-28; no visual/pixel accent
+// pass claimed; ui.setWidget and sessionManager are likewise compatible on
+// 19.6.1): facade keys name/dark/depth/symbols/json (+ italics); fg() emits
+// truecolor 38;2 per token and unknown tokens (e.g. "info") throw. Change
+// throw. Change vs 19.2.1: fg("text") now emits truecolor (#cdd6f4) instead
+// of plain text, so it enters the collision hues (cosmetic accent shift
+// possible). Every probe below stays defensive against throwing/plain-text
+// tokens either way. Scope: dark surfaces only — `dark !== true` degrades
+// to undefined inputs → dim, the pre-bridge look (never guessed colors).
+// No caching — a handful of cheap string probes per render.
 import type { SessionAccentInputs } from "./accent.ts";
 import type { SlTheme } from "./render.ts";
 

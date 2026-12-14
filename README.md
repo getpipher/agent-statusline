@@ -52,8 +52,11 @@ shorten the row, they never render placeholders.
    fallback file omp-statusline used).
 
 Resolution ladder: kv → keys file → environment → z.ai auth.json. The keys
-file exists because tern.kv writes from the window half have not been observed
-reaching the host's persisted store; the host re-resolves keys every poll cycle.
+file exists because tern.kv is a shared whole-file rewrite (later rename
+wins): window writes race the host's rewrite — `asl/config` and
+`asl/refresh-request` have landed via window kv, but `asl/keys` has not —
+so the read-back-verified file bridge remains load-bearing. The host
+re-resolves keys every poll cycle.
 
 ## Codex subscription
 
