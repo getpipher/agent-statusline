@@ -41,6 +41,14 @@ Where each `asl X.Y.Z` stamp comes from:
 | omp | 19.2.1 at last release (probe-verified 2026-11-28, `7e23ace`); 19.6.1 pins updated at `src/theme-inputs.ts:3,6` and `src/render.ts:29-45` (2026-12-15) — `test/theme-inputs.test.ts:4,28` remains intentionally 19.2.1-faithful compatibility characterization, not re-pinned | **19.6.1 (audited 2026-12-15)** | Compatible; one hardening landed in tree (see §3) |
 | Tern | `tern.d.luau` previously generated 2026-11-19 (`c457f1f`) | **0.9.55 (`201d3ca`), audited 2026-12-15; `tern.d.luau` regenerated 2026-12-15** | Compatible; defs regen only (see §3) |
 
+Machine-readable pins (consumed by `scripts/check-pins.sh` — exactly one
+`omp_pin=` / `tern_pin=` line each; keep in sync with the table above):
+
+```text
+omp_pin=19.6.1
+tern_pin=0.9.55
+```
+
 Identify live binaries before diffing:
 
 ```sh
@@ -61,6 +69,8 @@ tern plugin types diff   # or regenerate and `git diff tern.d.luau`
 On any asl release **or** omp/Tern host upgrade, work through this list and
 update §1–§2 in the same change:
 
+- [ ] **Step 0 — pin check:** run `scripts/check-pins.sh`; on DRIFT, re-audit
+      per below and update pins (machine-readable block in §2).
 - [ ] **Version numbers (lockstep):** bump ALL THREE version surfaces plus this
       file in ONE commit: renderer `packages/omp-renderer/package.json:3`,
       `plugin.toml:4`, and `host.luau:129` `PLUGIN_VERSION`, then tag `vX.Y.Z`.
