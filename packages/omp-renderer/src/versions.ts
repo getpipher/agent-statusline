@@ -7,6 +7,23 @@ import { readFileSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
+import { OMP_PIN, TERN_PIN } from "./pins.ts";
+
+// Pin drift: a leg drifts iff its found version is present and != its pin.
+// Unknown (absent/unparseable) → NO drift claim for that leg (never false-alarm).
+// Returns null when no leg drifts.
+export interface PinDrift {
+  omp?: string;
+  tern?: string;
+}
+
+export function pinDrift(stamp: { omp?: string | null; tern?: string | null }): PinDrift | null {
+  const drift: PinDrift = {};
+  if (stamp.omp && stamp.omp !== OMP_PIN) drift.omp = stamp.omp;
+  if (stamp.tern && stamp.tern !== TERN_PIN) drift.tern = stamp.tern;
+  return drift.omp || drift.tern ? drift : null;
+}
+
 const execFileP = promisify(execFile);
 
 const SEMVER_RE = /\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?/;

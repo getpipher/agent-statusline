@@ -49,6 +49,14 @@ omp_pin=19.6.1
 tern_pin=0.9.55
 ```
 
+These pins are mirrored in `packages/omp-renderer/src/pins.ts` (`OMP_PIN` /
+`TERN_PIN`), which the renderer compares against the running omp/Tern versions
+at session start to surface a non-rotating `⚠ pins drift` row on mismatch
+(unknown/absent leg = no drift claim). Sync is enforced by
+`packages/omp-renderer/test/pins.test.ts` (release-blocking, runs in
+`release.yml` Tests before Publish) and secondarily by the `pins-sync` check
+in `scripts/check-pins.sh`. Detection only — re-pinning stays gated behind §4.
+
 Identify live binaries before diffing:
 
 ```sh
@@ -79,6 +87,8 @@ update §1–§2 in the same change:
       pending/sync-by-comment state).
 - [ ] **Re-pin hosts:** record omp/Tern versions with date + commit beside
       the existing pin comments; update the table in §2.
+      Bump `packages/omp-renderer/src/pins.ts` (`OMP_PIN`/`TERN_PIN`) and the
+      §2 machine block together — `test/pins.test.ts` enforces the sync.
 - [ ] **Regen Tern defs:** regenerate `tern.d.luau`, diff it, and confirm
       every used API is still present with the same signature.
 - [ ] **Re-probe omp theme facade:** `fg()` tokens incl. `text`, `dark`

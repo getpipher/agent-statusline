@@ -10,9 +10,12 @@
 //   4 provider 󰚯 zai / GO / codex quota rows — ONE enabled provider with data
 //              per render; advances one provider per render with ≥5 s between
 //   5 versions 󰚦 omp 18.22.1 · asl 0.1.0 · tern 0.9.28             omitted when all unknown
+//   6 drift     ⚠ pins drift: omp <found> ≠ <pin> … — VERSIONS.md §4   only on pin drift (non-rotating)
 import { formatReset, formatResetAbs, formatWeekday } from "./format.ts";
 import type { AccentFn, SessionAccentInputs } from "./accent.ts";
 import type { AslDeen, AslMoney, AslMoneyWindow, AslProvider, AslSnapshot, AslWindow } from "./read.ts";
+import { OMP_PIN, TERN_PIN } from "./pins.ts";
+import { pinDrift } from "./versions.ts";
 
 // v0.3.0 token volumes per window — RECTOR's `(138.2M)` dim parens after each $.
 // (Copied from omp-statusline src/index.ts fmtTokens.)
@@ -236,6 +239,19 @@ export function versionLine(theme: SlTheme, stamp: VersionStamp, accent: AccentF
   return ` ${glyph("󰚦")} ${parts.join(theme.fg("dim", " · "))}`;
 }
 
+// Pin-drift warning: ONE always-visible row adjacent to the versions line —
+// deliberately OUTSIDE the rotating provider section, so it never rotates
+// away. Derived purely from the (cached) stamp: unknown legs make no claim.
+// Detection only — re-pinning stays gated behind the VERSIONS.md §4 audit.
+export function driftLine(theme: SlTheme, stamp: VersionStamp): string | null {
+  const drift = pinDrift(stamp);
+  if (!drift) return null;
+  const legs: string[] = [];
+  if (drift.omp) legs.push(`omp ${drift.omp} ≠ ${OMP_PIN}`);
+  if (drift.tern) legs.push(`tern ${drift.tern} ≠ ${TERN_PIN}`);
+  return ` ${theme.fg("warning", `⚠ pins drift: ${legs.join(" · ")} — VERSIONS.md §4`)}`;
+}
+
 export interface RenderEnv {
   theme: SlTheme;
   now: number;
@@ -282,6 +298,8 @@ export function renderRows(snap: AslSnapshot, env: RenderEnv): string[] {
   if (env.stamp) {
     const version = versionLine(theme, env.stamp, accent);
     if (version) lines.push(version);
+    const drift = driftLine(theme, env.stamp);
+    if (drift) lines.push(drift);
   }
   return lines;
 }
