@@ -47,14 +47,14 @@ Where each `asl X.Y.Z` stamp comes from:
 | Host | Last verified/pinned | Last audited | Verdict |
 |---|---|---|---|
 | omp | 19.2.1 at last release (probe-verified 2026-11-28, `7e23ace`); 19.6.1 pins updated at `src/theme-inputs.ts:3,6` and `src/render.ts:29-45` (2026-12-15); 19.7.0 re-pin only (2026-12-16) — provenance comments in `src/theme-inputs.ts`, `src/render.ts`, `src/index.ts` updated — `test/theme-inputs.test.ts:4,28` remains intentionally 19.2.1-faithful compatibility characterization, not re-pinned | **19.7.0 (audited 2026-12-16)** | Compatible; re-pin only, zero code changes (see §3) |
-| Tern | `tern.d.luau` previously generated 2026-11-19 (`c457f1f`) | **0.9.56 (`81db04d`), audited 2026-12-15; `tern.d.luau` regenerated 2026-12-15 (byte-identical to 0.9.55 defs); re-confirmed 2026-12-16 byte-identical (sha256 `033c7a5f…`), pin unchanged** | Compatible; re-pin only (see §3) |
+| Tern | `tern.d.luau` previously generated 2026-11-19 (`c457f1f`) | **0.9.58 (`c20453c`), audited 2026-12-16; `tern.d.luau` regenerated 2026-12-16 (additive-only diff vs 0.9.56, sha256 `4b8bf2cd…`); prior 0.9.56 re-confirm 2026-12-16 byte-identical, pin then unchanged** | Compatible; re-pin only (see §3) |
 
 Machine-readable pins (consumed by `scripts/check-pins.sh` — exactly one
 `omp_pin=` / `tern_pin=` line each; keep in sync with the table above):
 
 ```text
 omp_pin=19.7.0
-tern_pin=0.9.56
+tern_pin=0.9.58
 ```
 
 These pins are mirrored in `packages/omp-renderer/src/pins.ts` (`OMP_PIN` /
@@ -82,6 +82,7 @@ tern plugin types diff   # or regenerate and `git diff tern.d.luau`
 | Tern 0.9.55 → 0.9.56 | Compatible; no change. `tern plugin types` regenerated defs are **byte-identical** to the 0.9.55 repo defs (sha256 `033c7a5f…`), so every used API (`kv`, `plugin.data`, `fs`, chrome/widget/command, `timer`/`now`, `process.run`/`fetch`/`json`/`getenv`, `cx.agents`/`pane.list`/`block.define`, `schema = 1`) is present with identical signatures. Live plugin ready, no problems; `luau-analyze window.luau` shows exactly the known 5 non-tern warnings; snapshot pollers populated, errors empty. | Re-pin only: `TERN_PIN`/`tern_pin=` → 0.9.56 (2026-12-15). No executable-code change. |
 | omp 19.6.1 → 19.7.0 (2026-12-16) | Compatible; zero code changes. Binary census identical for `setWidget`/`belowEditor`/session events/`getSessionName`; live probe facade keys `[name,dark,depth,italics,symbols,json]`, `fg` tokens incl. `text`=#cdd6f4 unchanged, `dark=true`, `sessionManager` `Object.keys=[onEntryAppended]` with `getSessionName`/`getCwd` on prototype; `omp/19.7.0` stamp parses; no deprecations touching used APIs. **Untested, carried open (never ticked off here):** live `/new`+/resume widget survival; accent pixel pass; light-theme surface; headless/RPC `setWidget` function-form (factory not invoked in `-p` mode, pre-existing both versions). | Re-pin only: `OMP_PIN`/`omp_pin=` → 19.7.0 (2026-12-16). No executable-code change; provenance comments bumped. |
 | Tern 0.9.56 re-confirm (2026-12-16) | Compatible; no change. Regenerated defs **byte-identical** to repo `tern.d.luau` (sha256 `033c7a5fc6f75215706dfc797cbd54353abeda51569e3fad2383035d6c00ee5e`, 144,847 bytes); all used APIs present identical; `luau-analyze` shows exactly the known 5-warning baseline. | No action: `TERN_PIN`/`tern_pin=` stay 0.9.56; `tern.d.luau` not regenerated/committed. |
+| Tern 0.9.56 → 0.9.58 (2026-12-16) | Compatible; defs differ but purely additive/comment-only: 3,013→3,096 lines, zero removed code declarations (all removed lines are comments); additions are optional `UiEvent` scroll fields, new `EditorPosition`/`EditorHover`/`NotifyOptions`/`NotificationActionEvent` types, `cx.session:clear_alert`, `cx:notify`/`remove_notification`, and an `editor_hover` `tern.on` overload. Every used API (`tern.kv{get,set}`, `plugin.data`, `fs{read,write,list}`, `chrome{status,widget,refresh}`, `command`, `on`, `ui`, `timer`, `now`, `fetch`, `json{decode,encode,array,null}`, `getenv`, `process.run`, `runtime`, `pane.list`, `block.define`, `cx.agents:list()`, `cx.session{focused,pane,panes}`, `schema=1`) present with identical signature (no pre-existing declaration line changed); `luau-analyze window.luau` shows exactly the known 5 non-tern warnings (80× Unknown global 'tern' noise). New defs sha256 `4b8bf2cd46ff408228b8da160991b5564e525a5181151deb577a672ca9bdf1fd`, 149,356 bytes. | Re-pin only: `TERN_PIN`/`tern_pin=` → 0.9.58 + regenerated `tern.d.luau` committed (2026-12-16). No executable-code change. |
 
 ## 4. Future-update procedure
 
