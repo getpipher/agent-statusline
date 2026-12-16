@@ -158,17 +158,18 @@ export default function agentStatusline(pi: SlApi): void {
     armTimer(slCtx);
   }
 
-  // Session binding (omp 19.6.1, verified 2026-12-15): extensions.md
+  // Session binding (omp 19.7.0, verified 2026-12-16): extensions.md
   // (~1179) — /new, /resume and ctx.newSession/ctx.switchSession REMOVE
   // widgets; re-register in a session_switch handler. Binary census of the
-  // shipped 19.6.1 bundle agrees: `type: "session_start"` is emitted only
+  // shipped 19.7.0 bundle agrees (identical counts to 19.6.1, 2026-12-16):
+  // `type: "session_start"` is emitted only
   // at runner initialization (TUI/RPC/SDK init sites); AgentSession
   // newSession clears hook widgets (#Ga/#V transaction →
   // hud.widgets.clear()) and then emits session_switch reason:"new",
   // switchSession clears then emits reason:"resume" (commit after), and
   // fork emits reason:"fork" WITHOUT clearing (widgets kept, per docs).
   // /clear (resetSessionContext) emits session_clear only and keeps
-  // widgets. So on 19.6.1 a clearing switch never arrives as a bare
+  // widgets. So on 19.7.0 a clearing switch never arrives as a bare
   // repeat session_start — but late binding delivers the stored
   // session_start whenever an extension binds (Runner.emit), a path the
   // emit census cannot cover for repeat delivery, and future omp may

@@ -1,9 +1,10 @@
 // src/theme-inputs.ts — rebuilds omp's `Theme.sessionAccentInputs` from the
 // widget-theme facade omp ≥ 19.2 still hands widget factories (issue #10: the
-// getter itself was dropped). API probe-verified on omp 19.6.1, 2026-12-15
-// (superseding the 19.2.1 pin, 7e23ace 2026-11-28; no visual/pixel accent
-// pass claimed; ui.setWidget and sessionManager are likewise compatible on
-// 19.6.1): facade keys name/dark/depth/symbols/json (+ italics); fg() emits
+// getter itself was dropped). API probe-verified on omp 19.7.0, 2026-12-16
+// (superseding the 19.6.1 pin, 2026-12-15, and the 19.2.1 pin, 7e23ace
+// 2026-11-28; no visual/pixel accent pass claimed; ui.setWidget and
+// sessionManager are likewise compatible on 19.7.0): facade keys
+// name/dark/depth/symbols/json (+ italics); fg() emits
 // truecolor 38;2 per token and unknown tokens (e.g. "info") throw. Change
 // vs 19.2.1: fg("text") now emits truecolor (#cdd6f4) instead
 // of plain text, so it enters the collision hues (cosmetic accent shift
