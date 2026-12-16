@@ -8,8 +8,8 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 
 | Surface | Version | Source of truth | How it ships |
 |---|---|---|---|
-| omp renderer (`asl` in omp pane) | **0.2.10** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
-| Tern plugin (`asl` in Tern panel) | **0.2.10** | `plugin.toml:4` + `host.luau:129` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
+| omp renderer (`asl` in omp pane) | **0.2.11** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
+| Tern plugin (`asl` in Tern panel) | **0.2.11** | `plugin.toml:4` + `host.luau:129` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
 | Repo root package | 0.1.0 (dead) | `package.json` (`"private"`) | Never published; ignore |
 
 **Status 2026-12-15: 0.2.10 RELEASED — annotated tag `v0.2.10` (`150039f`) on
@@ -24,6 +24,19 @@ passed the lockstep guard, typecheck, and tests, then published to npm
 not change that state: no new tag, no publish. Installed panes still run the
 0.2.10 renderer pinned to omp 19.6.1, so they will show the drift row until a
 future release + `omp plugin install` + full omp restart.**
+
+**Status 2026-12-16: 0.2.11 RELEASED — annotated tag `v0.2.11` (`14fdb23`) on
+`c24a2f9` (2026-12-16 +0700), after the omp 19.7.0 re-pin (`3dbcccd`) and the
+Tern 0.9.58 re-pin (`7bbe128`).** Lockstep bump only, no functional change;
+pins are omp 19.7.0 / Tern 0.9.58. `release.yml` run 49683496218 passed the
+lockstep guard, typecheck, and tests, then published to npm
+(`@getpipher/agent-statusline@0.2.11`, `latest`) and cut the GitHub Release.
+Installed panes keep running the 0.2.10 renderer (pinned to omp 19.6.1 / Tern
+0.9.56) and keep showing the drift row until `omp plugin install
+@getpipher/agent-statusline@0.2.11` **and** a full omp restart — the drift row
+clears for a pane only after that restart. The four untested §4 items remain
+open and are not closed by this release: live `/new`+/resume widget survival,
+accent pixel pass, light-theme surface, headless/RPC `setWidget` form.
 
 **History:** the surfaces drifted before this unification — renderer released at
 0.2.9 (`e253a16`, 2026-12-13) while the Tern plugin stayed frozen at 0.2.3 since
