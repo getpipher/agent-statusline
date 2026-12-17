@@ -10,7 +10,7 @@
 //   4 provider 󰚯 zai / GO / codex quota rows — ONE enabled provider with data
 //              per render; advances one provider per render with ≥5 s between
 //   5 versions 󰚦 omp 18.22.1 · asl 0.1.0 · tern 0.9.28             omitted when all unknown
-//   6 drift     ⚠ pins drift: omp <found> ≠ <pin> … — VERSIONS.md §4   only on pin drift (non-rotating)
+//   6 drift     ⚠ pins drift: omp <found> ≠ <pin> … — VERSIONS.md §4   only on pin drift, first 60 s of session (non-rotating)
 import { formatReset, formatResetAbs, formatWeekday } from "./format.ts";
 import type { AccentFn, SessionAccentInputs } from "./accent.ts";
 import type { AslDeen, AslMoney, AslMoneyWindow, AslProvider, AslSnapshot, AslWindow } from "./read.ts";
@@ -240,10 +240,13 @@ export function versionLine(theme: SlTheme, stamp: VersionStamp, accent: AccentF
   return ` ${glyph("󰚦")} ${parts.join(theme.fg("dim", " · "))}`;
 }
 
-// Pin-drift warning: ONE always-visible row adjacent to the versions line —
-// deliberately OUTSIDE the rotating provider section, so it never rotates
-// away. Derived purely from the (cached) stamp: unknown legs make no claim.
-// Detection only — re-pinning stays gated behind the VERSIONS.md §4 audit.
+// Pin-drift warning: ONE row adjacent to the versions line — deliberately
+// OUTSIDE the rotating provider section, so it never rotates away. Derived
+// purely from the (cached) stamp: unknown legs make no claim. Detection
+// only — re-pinning stays gated behind the VERSIONS.md §4 audit.
+// Visibility window: the row shows only while `env.driftVisible` holds
+// (index.ts keeps a per-session anchor stamped at every bind and closes the
+// window 60 s after session open), so a stale drift never nags forever.
 export function driftLine(theme: SlTheme, stamp: VersionStamp): string | null {
   const drift = pinDrift(stamp);
   if (!drift) return null;
@@ -264,6 +267,9 @@ export interface RenderEnv {
   escalateMinutes?: number;
   // Basename of the current omp pane's cwd — selects that repo's byRepo bucket.
   repo?: string;
+  // Drift-row window gate (index.ts: true for the first 60 s after session
+  // open). Absent → true, so direct callers and old call sites keep the row.
+  driftVisible?: boolean;
 }
 
 export function renderRows(snap: AslSnapshot, env: RenderEnv): string[] {
@@ -299,8 +305,10 @@ export function renderRows(snap: AslSnapshot, env: RenderEnv): string[] {
   if (env.stamp) {
     const version = versionLine(theme, env.stamp, accent);
     if (version) lines.push(version);
-    const drift = driftLine(theme, env.stamp);
-    if (drift) lines.push(drift);
+    if (env.driftVisible !== false) {
+      const drift = driftLine(theme, env.stamp);
+      if (drift) lines.push(drift);
+    }
   }
   return lines;
 }

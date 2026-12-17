@@ -61,6 +61,11 @@ export function currentRepoName(ctx: Pick<SlCtx, "sessionManager"> | null, fallb
 
 const WIDGET_NAME = "asl";
 const POLL_MS = 30_000;
+// Pin-drift visibility window (RECTOR order 2026-12-17): the ⚠ pins drift row
+// shows only during the first 60 s after session open, then disappears —
+// resetting on every session open (/new, /resume and repeat session_start all
+// rebind, so all reset it).
+const DRIFT_VISIBLE_MS = 60_000;
 
 export default function agentStatusline(pi: SlApi): void {
   const reader = createSnapshotReader();
@@ -78,6 +83,11 @@ export default function agentStatusline(pi: SlApi): void {
   // TERM_PROGRAM_VERSION, fixed before omp launches); omp resolves async (one
   // `--version` spawn of the RUNNING binary) and re-renders.
   let stamp: VersionStamp = { omp: null, asl: aslVersion(), tern: ternVersion() };
+  // Drift-row anchor: stamped at every bindSession (session_start incl.
+  // repeats + session_switch), so each session open restarts the 60 s window.
+  // Cutoff is tick-granular: the row vanishes at the first statusline render
+  // after the window closes (the existing 30 s tick covers it; no extra timer).
+  let driftAnchor = 0;
 
   function widgetLines(theme: SlTheme): string[] {
     const snap = reader.current();
@@ -86,7 +96,8 @@ export default function agentStatusline(pi: SlApi): void {
     // factory calls, so /theme switches re-dress on the next tick). Session
     // renames re-roll the hue at the next tick — no rename event.
     const accent: AccentFn | null = resolveAccent(true, ctx?.sessionManager?.getSessionName?.(), theme.sessionAccentInputs ?? deriveAccentInputs(theme));
-    return renderRows(snap, { theme, now: Date.now(), rotate: reader.rotate(), stamp, accent, repo: currentRepoName(ctx, process.cwd()) });
+    const driftVisible = Date.now() - driftAnchor < DRIFT_VISIBLE_MS;
+    return renderRows(snap, { theme, now: Date.now(), rotate: reader.rotate(), stamp, accent, repo: currentRepoName(ctx, process.cwd()), driftVisible });
   }
 
   function renderWidget(): void {
@@ -184,6 +195,7 @@ export default function agentStatusline(pi: SlApi): void {
   // re-resolve it — only first start() does.
   function bindSession(slCtx: SlCtx): void {
     ctx = slCtx;
+    driftAnchor = Date.now(); // every open (start, repeat start, switch) restarts the drift window
     if (!started) {
       start(slCtx);
       return;

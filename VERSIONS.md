@@ -29,8 +29,9 @@ future release + `omp plugin install` + full omp restart.**
 main after the §4 drift audits (re-pin only, zero code changes; both verdicts
 COMPATIBLE — see §3). asl still 0.2.11 RELEASED — this re-pin does not change
 that state: no new tag, no publish. Installed panes still run the 0.2.11
-renderer pinned to omp 19.7.0 / Tern 0.9.58, so they will show the drift row
-until a future release + `omp plugin install` + full omp restart.**
+renderer pinned to omp 19.7.0 / Tern 0.9.58, so they will surface the drift
+row until a future release + `omp plugin install` + full omp restart (that
+future renderer then shows the row only for the first 60 s of a session).**
 
 **Status 2026-12-16: 0.2.11 RELEASED — annotated tag `v0.2.11` (`14fdb23`) on
 `c24a2f9` (2026-12-16 +0700), after the omp 19.7.0 re-pin (`3dbcccd`) and the
@@ -80,7 +81,10 @@ tern_pin=0.9.60
 These pins are mirrored in `packages/omp-renderer/src/pins.ts` (`OMP_PIN` /
 `TERN_PIN`), which the renderer compares against the running omp/Tern versions
 at session start to surface a non-rotating `⚠ pins drift` row on mismatch
-(unknown/absent leg = no drift claim). Sync is enforced by
+(unknown/absent leg = no drift claim). The row is visible only during the
+first 60 s after session open (auto-hidden after that; every session open —
+`/new`, `/resume`, repeat start — resets the window), so a stale drift never
+nags for the whole session. Sync is enforced by
 `packages/omp-renderer/test/pins.test.ts` (release-blocking, runs in
 `release.yml` Tests before Publish) and secondarily by the `pins-sync` check
 in `scripts/check-pins.sh`. Detection only — re-pinning stays gated behind §4.

@@ -407,6 +407,24 @@ test("pin drift: tern unknown + omp at pin → no drift claim, no row", () => {
   assert.equal(lines.some((l) => l.includes("pins drift")), false);
 });
 
+// Drift-row visibility window (index.ts stamps an anchor at every bind and
+// closes it 60 s after session open; the gate lands here as driftVisible).
+test("pin drift window: drift + fresh session → row present (driftVisible defaults true)", () => {
+  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.8.0", asl: "0.1.0", tern: "0.9.60" } });
+  assert.equal(lines.filter((l) => l.includes("pins drift")).length, 1);
+});
+
+test("pin drift window: drift + window closed (>60s) → row absent", () => {
+  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.8.0", asl: "0.1.0", tern: "0.9.61" }, driftVisible: false });
+  assert.equal(lines.some((l) => l.includes("pins drift")), false);
+});
+
+test("pin drift window: no drift → never present regardless of window state", () => {
+  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.7.1", asl: "0.1.0", tern: "0.9.60" }, driftVisible: false });
+  assert.equal(lines.some((l) => l.includes("pins drift")), false);
+  assert.deepEqual(lines, EXPECTED_FULL);
+});
+
 test("accent wraps glyphs + labels only; values keep semantic tokens", () => {
   const A = (t: string): string => `[A:${t}:A]`;
   const lines = renderRows(snap, { theme, now: NOW, accent: A, stamp: {} });

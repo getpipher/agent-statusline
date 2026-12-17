@@ -13,6 +13,12 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import agentStatusline from "../src/index.ts";
 
+// Drift-row seam for THIS file's process: versions.ts caches ternVersion
+// process-long, so pin a drifted fake tern stamp before the first
+// agentStatusline() call below; render.test.ts uses explicit stamps instead.
+process.env.TERM_PROGRAM = "tern";
+process.env.TERM_PROGRAM_VERSION = "0.9.99";
+
 type Handler = (event: unknown, ctx: unknown) => void;
 type Pi = Parameters<typeof agentStatusline>[0];
 
@@ -264,6 +270,43 @@ test("repeat bind polls the snapshot before re-rendering (fresh data without a t
       "repeat bind must reader.poll() before renderWidget so new data shows immediately",
     );
   } finally {
+    if (prevEnv === undefined) delete process.env.TERN_CONFIG_DIR;
+    else process.env.TERN_CONFIG_DIR = prevEnv;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("drift window: row shows on fresh bind, drops >60s later at a tick, rebind resets", () => {
+  const dir = mkdtempSync(join(tmpdir(), "asl-drift-window-test-"));
+  const prevEnv = process.env.TERN_CONFIG_DIR;
+  process.env.TERN_CONFIG_DIR = dir;
+  const realNow = Date.now;
+  let t = 1_000_000_000_000;
+  Date.now = () => t;
+  try {
+    const pluginData = join(dir, "plugin-data", "agent-statusline");
+    mkdirSync(pluginData, { recursive: true });
+    writeFileSync(join(pluginData, "kv.json"), JSON.stringify({ "asl/snapshot": { seq: 1, updatedMs: t } }));
+    const { pi, handlers } = makePi();
+    agentStatusline(pi);
+
+    const first = makeCtx("first-session");
+    fire(handlers, "session_start", first.ctx);
+    const c1 = first.factories[0]?.(null, themeStub);
+    assert.ok(c1);
+    assert.ok(c1.render().some((l) => l.includes("pins drift")), "fresh bind inside the 60s window → drift row present");
+
+    t += 61_000; // window closed
+    first.timers[0]?.fn(); // 30s tick re-render
+    assert.equal(c1.render().some((l) => l.includes("pins drift")), false, "after the window closes, the next render drops the row");
+
+    const second = makeCtx("second-session");
+    fire(handlers, "session_switch", second.ctx); // /new//resume path: anchor re-stamped
+    const c2 = second.factories[0]?.(null, themeStub);
+    assert.ok(c2);
+    assert.ok(c2.render().some((l) => l.includes("pins drift")), "rebind restarts the 60s window → drift row present again");
+  } finally {
+    Date.now = realNow;
     if (prevEnv === undefined) delete process.env.TERN_CONFIG_DIR;
     else process.env.TERN_CONFIG_DIR = prevEnv;
     rmSync(dir, { recursive: true, force: true });
