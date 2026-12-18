@@ -4,7 +4,7 @@
 // re-register through the same renderWidget path (extensions.md) without
 // doubling widgets or timers, and must rebind rendering to the new ctx.
 // A repeat session_start takes that same idempotent path (bindSession in
-// src/index.ts): 19.8.0 emits session_start only at runner init, but
+// src/index.ts): 19.8.2 emits session_start only at runner init, but
 // late-bind replay of the stored session_start makes a bare rebind unsafe.
 import { test } from "node:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";

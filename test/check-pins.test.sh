@@ -23,15 +23,15 @@ mkdir -p "$TMP/bin" "$TMP/repo/packages/omp-renderer"
 printf '{"version":"0.2.10"}\n' >"$TMP/repo/packages/omp-renderer/package.json"
 printf 'version = "0.2.10"\n' >"$TMP/repo/plugin.toml"
 printf 'local PLUGIN_VERSION = "0.2.10"\n' >"$TMP/repo/host.luau"
-printf 'omp_pin=19.8.0\ntern_pin=0.9.60\n' >"$TMP/VERSIONS.md"
+printf 'omp_pin=19.8.2\ntern_pin=0.9.60\n' >"$TMP/VERSIONS.md"
 mkdir -p "$TMP/repo/packages/omp-renderer/src"
-printf '// pins mirror VERSIONS.md\nexport const OMP_PIN = "19.8.0";\nexport const TERN_PIN = "0.9.60";\n' >"$TMP/repo/packages/omp-renderer/src/pins.ts"
+printf '// pins mirror VERSIONS.md\nexport const OMP_PIN = "19.8.2";\nexport const TERN_PIN = "0.9.60";\n' >"$TMP/repo/packages/omp-renderer/src/pins.ts"
 # Altered-copy tree for the lockstep-mismatch scenario.
 cp -R "$TMP/repo" "$TMP/repo-drift"
 printf 'version = "0.2.9"\n' >"$TMP/repo-drift/plugin.toml"
 # Altered-copy tree for the pins-sync-mismatch scenario.
 cp -R "$TMP/repo" "$TMP/repo-pinsdrift"
-printf '// pins mirror VERSIONS.md\nexport const OMP_PIN = "19.7.1";\nexport const TERN_PIN = "0.9.60";\n' >"$TMP/repo-pinsdrift/packages/omp-renderer/src/pins.ts"
+printf '// pins mirror VERSIONS.md\nexport const OMP_PIN = "19.8.0";\nexport const TERN_PIN = "0.9.60";\n' >"$TMP/repo-pinsdrift/packages/omp-renderer/src/pins.ts"
 
 # run_case <name> <expected-exit> <expected-word> <env assignments...>
 run_case() {
@@ -47,9 +47,9 @@ run_case() {
   fi
 }
 
-stub "$TMP/bin/omp-ok" 'omp/19.8.0'
+stub "$TMP/bin/omp-ok" 'omp/19.8.2'
 stub "$TMP/bin/tern-ok" 'tern 0.9.60 (ce4a63c)'
-stub "$TMP/bin/omp-drift" 'omp/19.7.1'
+stub "$TMP/bin/omp-drift" 'omp/19.8.0'
 stub "$TMP/bin/tern-drift" 'tern 0.9.61 (deadbee)'
 
 BASE_ENV="VERSIONS_FILE=$TMP/VERSIONS.md ASL_REPO_DIR=$TMP/repo"
