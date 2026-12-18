@@ -59,6 +59,13 @@ closes). Installed panes keep running 0.2.11 (always-visible drift row) until
 `omp plugin install @getpipher/agent-statusline@0.2.12` **and** a full omp
 restart. The four untested §4 items remain open.
 
+**Status 2026-12-18: omp re-pinned to 19.8.0 on main after the §4 drift audit
+(re-pin only, zero code changes; verdict COMPATIBLE — see §3; Tern unchanged at
+0.9.60). asl still 0.2.12 RELEASED — this re-pin does not change that state: no
+new tag, no publish. Installed panes still run the 0.2.12 renderer pinned to
+omp 19.7.1, so they will surface the drift row (first 60 s after session open)
+until a future release + `omp plugin install` + full omp restart.**
+
 **History:** the surfaces drifted before this unification — renderer released at
 0.2.9 (`e253a16`, 2026-12-13) while the Tern plugin stayed frozen at 0.2.3 since
 2026-11-19 (`c457f1f`), untouched by releases v0.2.4–v0.2.9 (renderer-only fixes).
@@ -80,14 +87,14 @@ Where each `asl X.Y.Z` stamp comes from:
 
 | Host | Last verified/pinned | Last audited | Verdict |
 |---|---|---|---|
-| omp | 19.2.1 at last release (probe-verified 2026-11-28, `7e23ace`); 19.6.1 pins updated at `src/theme-inputs.ts:3,6` and `src/render.ts:29-45` (2026-12-15); 19.7.0 re-pin only (2026-12-16) — provenance comments in `src/theme-inputs.ts`, `src/render.ts`, `src/index.ts` updated — `test/theme-inputs.test.ts:4,28` remains intentionally 19.2.1-faithful compatibility characterization, not re-pinned; 19.7.1 re-pin only (2026-12-17) | **19.7.1 (audited 2026-12-17; census identical to 19.7.0, minifier-renames-only)** | Compatible; re-pin only, zero code changes (see §3) |
+| omp | 19.2.1 at last release (probe-verified 2026-11-28, `7e23ace`); 19.6.1 pins updated at `src/theme-inputs.ts:3,6` and `src/render.ts:29-45` (2026-12-15); 19.7.0 re-pin only (2026-12-16) — provenance comments in `src/theme-inputs.ts`, `src/render.ts`, `src/index.ts` updated — `test/theme-inputs.test.ts:4,28` remains intentionally 19.2.1-faithful compatibility characterization, not re-pinned; 19.7.1 re-pin only (2026-12-17); 19.8.0 re-pin only (2026-12-18) | **19.8.0 (audited 2026-12-18; census identical to 19.7.1, minifier-renames-only; live A/B probe byte-identical)** | Compatible; re-pin only, zero code changes (see §3) |
 | Tern | `tern.d.luau` previously generated 2026-11-19 (`c457f1f`) | **0.9.60 (`ce4a63c`), audited 2026-12-17; `tern plugin types` regen byte-identical to committed `tern.d.luau` (sha256 `4b8bf2cd…`), no regen commit; live plugin on 0.9.60 healthy (pollers fresh, file bridge intact); prior 0.9.58 audit 2026-12-16 (additive-only defs, sha256 `4b8bf2cd…`)** | Compatible; re-pin only (see §3) |
 
 Machine-readable pins (consumed by `scripts/check-pins.sh` — exactly one
 `omp_pin=` / `tern_pin=` line each; keep in sync with the table above):
 
 ```text
-omp_pin=19.7.1
+omp_pin=19.8.0
 tern_pin=0.9.60
 ```
 
@@ -122,6 +129,7 @@ tern plugin types diff   # or regenerate and `git diff tern.d.luau`
 | Tern 0.9.56 → 0.9.58 (2026-12-16) | Compatible; defs differ but purely additive/comment-only: 3,013→3,096 lines, zero removed code declarations (all removed lines are comments); additions are optional `UiEvent` scroll fields, new `EditorPosition`/`EditorHover`/`NotifyOptions`/`NotificationActionEvent` types, `cx.session:clear_alert`, `cx:notify`/`remove_notification`, and an `editor_hover` `tern.on` overload. Every used API (`tern.kv{get,set}`, `plugin.data`, `fs{read,write,list}`, `chrome{status,widget,refresh}`, `command`, `on`, `ui`, `timer`, `now`, `fetch`, `json{decode,encode,array,null}`, `getenv`, `process.run`, `runtime`, `pane.list`, `block.define`, `cx.agents:list()`, `cx.session{focused,pane,panes}`, `schema=1`) present with identical signature (no pre-existing declaration line changed); `luau-analyze window.luau` shows exactly the known 5 non-tern warnings (80× Unknown global 'tern' noise). New defs sha256 `4b8bf2cd46ff408228b8da160991b5564e525a5181151deb577a672ca9bdf1fd`, 149,356 bytes. | Re-pin only: `TERN_PIN`/`tern_pin=` → 0.9.58 + regenerated `tern.d.luau` committed (2026-12-16). No executable-code change. |
 
 | omp 19.7.0 → 19.7.1 (2026-12-17) | Compatible; zero code changes. Binary census 13/13 identical vs 19.7.0; only deltas are minifier identifier renames. `fg("text")` literal not headlessly provable on 19.7.1 (basis = normalized call-context identity + 19.7.0 live verify); no deprecations touching used APIs. | Re-pin only: `OMP_PIN`/`omp_pin=` → 19.7.1 (2026-12-17). No executable-code change. |
+| omp 19.7.1 → 19.8.0 (2026-12-18) | Compatible; zero code changes. Binary census identical for all asl-used points (setWidget/`belowEditor`, session_start/session_switch emission, newSession/switchSession widget-clear, getSessionName/getCwd/onEntryAppended, theme tokens incl. `Unknown theme` strings, TERM_PROGRAM_VERSION, plugin-lock/manifest keys, extension entry loading); only deltas are minifier identifier renames (`z$e`→`l3e` class). Live headless A/B probe on both binaries byte-identical: facade keys `[name,dark,depth,italics,symbols,json]`, `dark=true`, `depth=truecolor`, `fg` truecolor bytes incl. `text`=#cdd6f4 and unknown-token throws, `bg()` throws on all probed tokens, `sessionManager` `Object.keys=[onEntryAppended]`. 19.8.0 changelog has no Breaking/Deprecated entries touching used APIs; the prior row's `fg("text")` 19.7.1 method-gap is closed (live-verified on 19.7.1 this audit). | Re-pin only: `OMP_PIN`/`omp_pin=` → 19.8.0 (2026-12-18). No executable-code change. |
 | Tern 0.9.58 → 0.9.60 (2026-12-17) | Compatible; no change. `tern --version` → 0.9.60 (`ce4a63c`); regenerated defs **byte-identical** to committed `tern.d.luau` (sha256 `4b8bf2cd…`) — no regen commit. All asl-used surfaces present; live plugin on 0.9.60 healthy (pollers fresh, file bridge intact). | Re-pin only: `TERN_PIN`/`tern_pin=` → 0.9.60 (2026-12-17). `tern.d.luau` not regenerated/committed; no executable-code change. |
 
 ## 4. Future-update procedure
