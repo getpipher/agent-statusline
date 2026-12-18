@@ -8,8 +8,8 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 
 | Surface | Version | Source of truth | How it ships |
 |---|---|---|---|
-| omp renderer (`asl` in omp pane) | **0.2.13** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
-| Tern plugin (`asl` in Tern panel) | **0.2.13** | `plugin.toml:4` + `host.luau:129` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
+| omp renderer (`asl` in omp pane) | **0.2.14** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
+| Tern plugin (`asl` in Tern panel) | **0.2.14** | `plugin.toml:4` + `host.luau:129` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
 | Repo root package | 0.1.0 (dead) | `package.json` (`"private"`) | Never published; ignore |
 
 **Status 2026-12-15: 0.2.10 RELEASED — annotated tag `v0.2.10` (`150039f`) on
@@ -73,6 +73,17 @@ restart.**
 new tag, no publish. Installed panes still run the 0.2.12 renderer pinned to
 omp 19.7.1, so they will surface the drift row (first 60 s after session open)
 until a future release + `omp plugin install` + full omp restart.**
+
+**Status 2026-12-18: 0.2.14 RELEASED — annotated tag `v0.2.14` (`294bd92`) on
+`670b70a` (2026-12-18 +0700), ride-after the omp 19.8.2 re-pin (merge
+`1443956`, PR #20). Lockstep bump only, no functional change. `release.yml`
+run 50300258326 success (lockstep guard passed, typecheck + 54 tests green);
+published to npm (`@getpipher/agent-statusline@0.2.14`, `latest`) and cut the
+GitHub Release. Host install: `omp plugin install
+@getpipher/agent-statusline@0.2.14 --force` done — installed copy is a real
+directory at 0.2.14 with `OMP_PIN = 19.8.2`. Live proof in a fresh omp 19.8.2
+instance: versions row `omp 19.8.2 · asl 0.2.14`, no drift row. After a full
+omp restart the pins match, so the drift row does not appear.**
 
 **Status 2026-12-18: 0.2.13 RELEASED — annotated tag `v0.2.13` (`d2cd6bd`) on
 `838d57e` (2026-12-18 +0700), ride-after the omp 19.8.0 re-pin (`c57efa7`).
