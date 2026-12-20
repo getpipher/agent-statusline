@@ -8,9 +8,15 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 
 | Surface | Version | Source of truth | How it ships |
 |---|---|---|---|
-| omp renderer (`asl` in omp pane) | **0.2.16** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
-| Tern plugin (`asl` in Tern panel) | **0.2.16** | `plugin.toml:4` + `host.luau:129` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
+| omp renderer (`asl` in omp pane) | **0.2.17** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
+| Tern plugin (`asl` in Tern panel) | **0.2.17** | `plugin.toml:4` + `host.luau:129` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
 | Repo root package | 0.1.0 (dead) | `package.json` (`"private"`) | Never published; ignore |
+
+**Status 2026-12-21: lockstep bump 0.2.17 — rides the Tern 1.0.0 re-pin
+(`chore/repin-tern-1.0.0`, `TERN_PIN` 1.0.0). Lockstep bump only, no
+functional change: renderer `packages/omp-renderer/package.json`,
+`plugin.toml` and `host.luau` `PLUGIN_VERSION` move together to 0.2.17
+(pins unchanged in this commit).**
 
 **Status 2026-12-15: 0.2.10 RELEASED — annotated tag `v0.2.10` (`150039f`) on
 `e31c76e` (2026-12-15 +0700), after the Tern 0.9.56 re-pin (`e31c76e`).**
