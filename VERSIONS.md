@@ -251,3 +251,40 @@ update §1–§2 in the same change:
       `pnpm -C packages/omp-renderer test:run` green; confirm the pane
       `asl` stamp matches the renderer version actually installed
       (`~/.omp/plugins/node_modules`), not just the repo.
+- [ ] **Tern live-proof leg (required on every Tern re-pin):** production
+      Tern sets `TERM_PROGRAM=tern` and `TERM_PROGRAM_VERSION=<ver>` itself
+      for the sessions it hosts. In a bare isolated tmux harness neither is
+      present (tmux overwrites `TERM_PROGRAM` with `tmux`), so `versions.ts`
+      resolves the Tern leg to `null`, `pinDrift()` makes no Tern claim, and
+      "no pins-drift row" is **vacuous for tern** — it proves the omp leg
+      only. Simulate Tern by setting the env **inside the pane command**, not
+      as an env prefix before `tmux` (tmux always overwrites `TERM_PROGRAM`):
+
+      ```sh
+      # (a) mismatch leg — wrong Tern version must render the drift row
+      tmux -L asl-proof-mismatch new-session -d -x 170 -y 50 -s proof \
+        "env TERM_PROGRAM=tern TERM_PROGRAM_VERSION=0.9.61 omp --session-dir /tmp/asl-proof-sessions-mismatch"
+      # full scrollback (-S -300); plain capture-pane -p can miss statusline rows
+      tmux -L asl-proof-mismatch capture-pane -p -S -300 -t proof
+
+      # (b) at-pin leg — repeat on a fresh socket/dir with TERM_PROGRAM_VERSION=<pin>
+      ```
+
+      - **(a) Mismatch leg:** with a deliberately wrong
+        `TERM_PROGRAM_VERSION`, assert within the first 60 s that the
+        versions row renders `tern <wrong>` (e.g.
+        `󰚦 omp 19.8.6 · asl 0.2.17 · tern 0.9.61`) and the exact drift row
+        `⚠ pins drift: tern <wrong> ≠ <pin> — VERSIONS.md §4` appears; then
+        confirm the drift row disappears by ~60–90 s while the `tern` stamp
+        persists. The 60 s visibility window is anchored at `session_start`
+        and the row is dropped on the next 30 s tick, so wait ~75–90 s, not
+        65 s.
+      - **(b) At-pin leg:** launch with `TERM_PROGRAM_VERSION=<pin>` and
+        assert the versions row renders `tern <pin>` and no `pins drift`
+        line appears in the pane or its scrollback (`grep -c "pins drift"`
+        equals 0) after ≥75 s. A bare tmux run that never rendered a `tern`
+        stamp does not satisfy this step.
+      - **Isolation/cleanup:** use only an isolated tmux socket
+        (`-L <sock>`), never the default socket; kill only that server
+        (`tmux -L <sock> kill-server`) and delete the temporary
+        `--session-dir` trees.
