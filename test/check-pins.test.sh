@@ -33,6 +33,20 @@ printf 'version = "0.2.9"\n' >"$TMP/repo-drift/plugin.toml"
 cp -R "$TMP/repo" "$TMP/repo-pinsdrift"
 printf '// pins mirror VERSIONS.md\nexport const OMP_PIN = "19.8.0";\nexport const TERN_PIN = "0.9.60";\n' >"$TMP/repo-pinsdrift/packages/omp-renderer/src/pins.ts"
 
+# run_case_flag <name> <expected-exit> <expected-word> <check-pins arg> <env assignments...>
+run_case_flag() {
+  name=$1 want_exit=$2 want_word=$3 flag=$4
+  shift 4
+  out=$(env "$@" "$CHECK" "$flag" 2>&1)
+  code=$?
+  if [ "$code" -eq "$want_exit" ] && printf '%s' "$out" | grep -q -- "$want_word"; then
+    printf 'PASS %s (exit %s, saw %s)\n' "$name" "$code" "$want_word"
+  else
+    printf 'FAIL %s (exit %s, wanted exit %s + word %s)\n%s\n' "$name" "$code" "$want_exit" "$want_word" "$out"
+    failures=$((failures + 1))
+  fi
+}
+
 # run_case <name> <expected-exit> <expected-word> <env assignments...>
 run_case() {
   name=$1 want_exit=$2 want_word=$3
@@ -74,9 +88,21 @@ run_case pins-mismatch 1 'pins-sync:' \
   VERSIONS_FILE="$TMP/VERSIONS.md" ASL_REPO_DIR="$TMP/repo-pinsdrift" \
   OMP_BIN="$TMP/bin/omp-ok" TERN_BIN="$TMP/bin/tern-ok"
 
-# Real repo lockstep surfaces are all in sync (currently 0.2.10): OK expected.
-run_case real-repo-lockstep 0 'lockstep:' \
-  VERSIONS_FILE="$TMP/VERSIONS.md" ASL_REPO_DIR="$REPO_ROOT" \
+# Real repo pins + lockstep surfaces are all in sync: OK expected.
+run_case_flag real-repo-lockstep 0 'lockstep:' --no-probe \
+  VERSIONS_FILE="$REPO_ROOT/VERSIONS.md" ASL_REPO_DIR="$REPO_ROOT"
+
+# --no-probe: skips host binary probes only (absent binaries must not fail),
+# while pins-sync and lockstep checks still run and gate the exit code.
+run_case_flag no-probe-consistent 0 'check-pins: OK' --no-probe \
+  $BASE_ENV OMP_BIN="$TMP/bin/omp-nonexistent" TERN_BIN="$TMP/bin/tern-nonexistent"
+
+run_case_flag no-probe-pins-mismatch 1 'pins-sync:' --no-probe \
+  VERSIONS_FILE="$TMP/VERSIONS.md" ASL_REPO_DIR="$TMP/repo-pinsdrift" \
+  OMP_BIN="$TMP/bin/omp-ok" TERN_BIN="$TMP/bin/tern-ok"
+
+run_case_flag no-probe-lockstep-mismatch 1 'lockstep:' --no-probe \
+  VERSIONS_FILE="$TMP/VERSIONS.md" ASL_REPO_DIR="$TMP/repo-drift" \
   OMP_BIN="$TMP/bin/omp-ok" TERN_BIN="$TMP/bin/tern-ok"
 
 if [ "$failures" -ne 0 ]; then
