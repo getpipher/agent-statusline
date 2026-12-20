@@ -4,7 +4,10 @@
 # never writes, reloads, installs, or creates sessions, and never prints secrets.
 #
 # Usage:
-#   scripts/check-pins.sh [-h|--help]
+#   scripts/check-pins.sh [--no-probe] [-h|--help]
+#
+#   --no-probe  skip the omp/tern host binary probes; still run pins-sync
+#               (VERSIONS.md <-> pins.ts) and lockstep (version surfaces) checks
 #
 # Env overrides:
 #   VERSIONS_FILE  pin ledger to read (default: <repo>/VERSIONS.md)
@@ -18,17 +21,22 @@
 #   1  any drift / missing / unparseable binary, missing pin, or lockstep mismatch
 set -u
 
-case "${1:-}" in
-  -h|--help)
-    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
-    exit 0
-    ;;
-  "") ;;
-  *)
-    echo "check-pins.sh: unknown argument: $1 (try --help)" >&2
-    exit 1
-    ;;
-esac
+NO_PROBE=0
+for arg in "$@"; do
+  case "$arg" in
+    -h|--help)
+      sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    --no-probe)
+      NO_PROBE=1
+      ;;
+    *)
+      echo "check-pins.sh: unknown argument: $arg (try --help)" >&2
+      exit 1
+      ;;
+  esac
+done
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_DIR="${ASL_REPO_DIR:-$(dirname -- "$SCRIPT_DIR")}"
@@ -71,8 +79,10 @@ probe() {
   fi
 }
 
-probe omp "$OMP_BIN" "$(pin_value omp_pin)"
-probe tern "$TERN_BIN" "$(pin_value tern_pin)"
+if [ "$NO_PROBE" -eq 0 ]; then
+  probe omp "$OMP_BIN" "$(pin_value omp_pin)"
+  probe tern "$TERN_BIN" "$(pin_value tern_pin)"
+fi
 
 # pins-sync: src/pins.ts must mirror the VERSIONS.md machine block (the
 # runtime drift warning compares against pins.ts; test/pins.test.ts is the

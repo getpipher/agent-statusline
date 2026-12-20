@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Typecheck
+        run: pnpm -C packages/omp-renderer typecheck
+
+      - name: Tests
+        run: pnpm -C packages/omp-renderer test:run
+
+      - name: Pins sync + lockstep
+        run: bash scripts/check-pins.sh --no-probe
+
+      - name: check-pins harness tests
+        run: bash test/check-pins.test.sh

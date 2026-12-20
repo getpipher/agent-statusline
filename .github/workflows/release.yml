@@ -66,6 +66,9 @@ jobs:
 
       - run: pnpm install --frozen-lockfile --ignore-scripts
 
+      - name: Pins sync + lockstep
+        run: bash scripts/check-pins.sh --no-probe
+
       - name: Typecheck
         run: pnpm -C packages/omp-renderer typecheck
 
