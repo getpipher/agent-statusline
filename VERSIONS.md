@@ -13,9 +13,18 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 | Repo root package | 0.1.0 (dead) | `package.json` (`"private"`) | Never published; ignore |
 
 **Status 2026-12-21: Tern 1.0.0 → 1.0.1 re-pin only — no lockstep bump, no tag/publish. asl stays 0.2.17. `TERN_PIN` / `tern_pin=` moved to 1.0.1 (`5803524`); `tern plugin types` regen 158,563 bytes (sha256 `7fc8a395…`, 3,268 lines) vs committed 1.0.0 defs 156,617 bytes (`1348d366…`): diff 46 additions / 14 deletions, 13 comment-only, one code change `CanvasAction.value: string?` → `(string | number)?`, new optional `WidgetCardSlider` type; verdict COMPATIBLE (declare tern block byte-identical, all 23 used tern.* paths unchanged). OMP pin unchanged (19.8.6).**
-**Status 2026-12-22: 0.2.18 RELEASED — annotated tag `v0.2.18` on this bump (plain patch, no re-pin: pins stay omp 19.8.6 / Tern 1.0.1). Lockstep bump only: renderer `packages/omp-renderer/package.json`, `plugin.toml` and `host.luau` `PLUGIN_VERSION` move together to 0.2.18; carries the stale-quota fix (PR #32, merge `9f73453`).**
-
-
+**Status 2026-12-22: 0.2.18 RELEASED — annotated tag `v0.2.18` on `033c3a6`
+(2026-12-22 +0700), plain patch, no re-pin: pins stay omp 19.8.6 / Tern 1.0.1.
+Lockstep bump only: renderer `packages/omp-renderer/package.json`,
+`plugin.toml` and `host.luau` `PLUGIN_VERSION` move together to 0.2.18;
+carries the stale-quota fix (PR #32, merge `9f73453`). `release.yml` run
+50899634151 success (lockstep guard passed, typecheck + tests green);
+published to npm (`@getpipher/agent-statusline@0.2.18`, `latest`) and cut the
+GitHub Release. Host install: `omp plugin install
+@getpipher/agent-statusline@0.2.18 --force` done — installed copy is a real
+directory at 0.2.18; `omp plugin doctor` 4 ok, 0 warnings, 0 errors. Live
+proof in a fresh omp 19.8.6 instance (isolated tmux socket): versions row
+`omp 19.8.6 · asl 0.2.18`.**
 **Status 2026-12-21: lockstep bump 0.2.17 — rides the Tern 1.0.0 re-pin
 (`chore/repin-tern-1.0.0`, `TERN_PIN` 1.0.0). Lockstep bump only, no
 functional change: renderer `packages/omp-renderer/package.json`,
