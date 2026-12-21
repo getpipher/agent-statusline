@@ -64,18 +64,18 @@ const EXPECTED_FULL = [
   windowRow("zai", `${acc("5hrs 16%/26%")}${dim(" (")}${ok("30m under")}${dim(" · ")}${dim("3h 42m")}${dim(" · 13:42")}${dim(")")}`),
   windowRow("zai", `${acc("7DAY 33%/31%")}${dim(" (")}${warn("3h 22m over")}${dim(" · ")}${dim("4d 19h")}${dim(" · Tue Nov 24 05:00")}${dim(")")}`),
   // 5 versions — dim labels (accent null in tests) + dim values
-  ` ${dim("󰚦")} ${[`${dim("omp")} ${dim("19.8.6")}`, `${dim("asl")} ${dim("0.1.0")}`, `${dim("tern")} ${dim("1.0.0")}`].join(sep)}`,
+  ` ${dim("󰚦")} ${[`${dim("omp")} ${dim("19.8.6")}`, `${dim("asl")} ${dim("0.1.0")}`, `${dim("tern")} ${dim("1.0.1")}`].join(sep)}`,
 ];
 
 test("full snapshot → all six row kinds, exact ANSI strings", () => {
-  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.8.6", asl: "0.1.0", tern: "1.0.0" } });
+  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.8.6", asl: "0.1.0", tern: "1.0.1" } });
   assert.deepEqual(lines, EXPECTED_FULL);
 });
 
 test("stale snapshot → dim `· stale Xm` chip appended to the info row only", () => {
   resetRotationState(); // anchor the zai block so line-shape assertions hold
   const now = snap.updatedMs + 450_000; // 7.5 min → "stale 7m"
-  const lines = renderRows(snap, { theme, now, stamp: { omp: "19.8.6", asl: "0.1.0", tern: "1.0.0" } });
+  const lines = renderRows(snap, { theme, now, stamp: { omp: "19.8.6", asl: "0.1.0", tern: "1.0.1" } });
   assert.equal(lines.length, EXPECTED_FULL.length);
   // Same rows, later clock: updatedMs is 09:58:00, +7m30s → the info row re-renders at 10:05.
   const fresh = ` ${dim("󰥔")} ${[dim("Thu 10:05"), dim("1 Jumādá al-ūlá 1448 (19 Nov 2026)"), dim("Jakarta")].join(sep)}`;
@@ -377,17 +377,17 @@ test("renderRows: unknown/missing repo falls back to the global REPO window", ()
 });
 
 test("renderRows: no repo passed preserves today's exact full output", () => {
-  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.8.6", asl: "0.1.0", tern: "1.0.0" } });
+  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.8.6", asl: "0.1.0", tern: "1.0.1" } });
   assert.deepEqual(lines, EXPECTED_FULL);
 });
 
 test("pin drift: stamp at pins → NO warning row", () => {
-  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.8.6", asl: "0.1.0", tern: "1.0.0" } });
+  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.8.6", asl: "0.1.0", tern: "1.0.1" } });
   assert.equal(lines.some((l) => l.includes("pins drift")), false);
 });
 
 test("pin drift: omp mismatch → warning row with both versions, after versions line", () => {
-  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.8.4", asl: "0.1.0", tern: "1.0.0" } });
+  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.8.4", asl: "0.1.0", tern: "1.0.1" } });
   const drift = lines.filter((l) => l.includes("pins drift"));
   assert.equal(drift.length, 1);
   assert.equal(drift[0], ` ${warn("⚠ pins drift: omp 19.8.4 ≠ 19.8.6 — VERSIONS.md §4")}`);
@@ -399,7 +399,7 @@ test("pin drift: tern mismatch only → row carries the tern leg only", () => {
   const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.8.6", asl: "0.1.0", tern: "0.9.60" } });
   const drift = lines.filter((l) => l.includes("pins drift"));
   assert.equal(drift.length, 1);
-  assert.equal(drift[0], ` ${warn("⚠ pins drift: tern 0.9.60 ≠ 1.0.0 — VERSIONS.md §4")}`);
+  assert.equal(drift[0], ` ${warn("⚠ pins drift: tern 0.9.60 ≠ 1.0.1 — VERSIONS.md §4")}`);
 });
 
 test("pin drift: tern unknown + omp at pin → no drift claim, no row", () => {
@@ -410,17 +410,17 @@ test("pin drift: tern unknown + omp at pin → no drift claim, no row", () => {
 // Drift-row visibility window (index.ts stamps an anchor at every bind and
 // closes it 60 s after session open; the gate lands here as driftVisible).
 test("pin drift window: drift + fresh session → row present (driftVisible defaults true)", () => {
-  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.8.0", asl: "0.1.0", tern: "1.0.0" } });
+  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.8.0", asl: "0.1.0", tern: "1.0.1" } });
   assert.equal(lines.filter((l) => l.includes("pins drift")).length, 1);
 });
 
 test("pin drift window: drift + window closed (>60s) → row absent", () => {
-  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.8.0", asl: "0.1.0", tern: "1.0.0" }, driftVisible: false });
+  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.8.0", asl: "0.1.0", tern: "1.0.1" }, driftVisible: false });
   assert.equal(lines.some((l) => l.includes("pins drift")), false);
 });
 
 test("pin drift window: no drift → never present regardless of window state", () => {
-  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.8.6", asl: "0.1.0", tern: "1.0.0" }, driftVisible: false });
+  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.8.6", asl: "0.1.0", tern: "1.0.1" }, driftVisible: false });
   assert.equal(lines.some((l) => l.includes("pins drift")), false);
   assert.deepEqual(lines, EXPECTED_FULL);
 });
