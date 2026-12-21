@@ -241,6 +241,15 @@ export function parseSnapshot(raw: string): AslSnapshot | null {
   if (codex) snap.codex = codex;
   const d = deen((s as Record<string, unknown>).deen);
   if (d) snap.deen = d;
+  const rawErrors = (s as Record<string, unknown>).errors;
+  if (typeof rawErrors === "object" && rawErrors !== null) {
+    const errors: NonNullable<AslSnapshot["errors"]> = {};
+    for (const k of ["zai", "opencode", "deen", "money"] as const) {
+      const v = str((rawErrors as Record<string, unknown>)[k]);
+      if (v !== undefined) errors[k] = v;
+    }
+    if (Object.keys(errors).length > 0) snap.errors = errors;
+  }
   const cfg = (s as Record<string, unknown>).config;
   if (typeof cfg === "object" && cfg !== null) {
     const minutes = num((cfg as Record<string, unknown>).escalateMinutes);

@@ -23,6 +23,12 @@ local FETCH_TIMEOUT_MS = 10000
 local M = {}
 local onPart: ((part: any, err: string?) -> ())? = nil
 local generation = 0
+-- Fetch-callback state: set when a fetch is in flight, cleared exactly once
+-- when its callback lands. A watchdog timer armed per fetch (timeout + buffer)
+-- fails the cycle if the callback never comes back — e.g. a VM-level OOM
+-- swallowing delivery — instead of the poller going silent forever.
+local fetchPending: number? = nil
+local watchdogTimer: any = nil
 
 -- Fresh per cycle: the verified config file (kv fallback) via lib/bridge —
 -- default 180000, floor 30000. bridge never raises.
@@ -186,7 +192,18 @@ local startCycle: (number) -> ()
 
 -- Deliver once and re-arm; the loop continues on every path (error callbacks
 -- included). on_part itself is pcall'd so a host-side raise can never kill it.
+-- A completion for a cycle that is no longer the pending fetch is dropped:
+-- the watchdog already failed it, so a late callback must not double-deliver
+-- or resurrect a superseded cycle.
 local function finishCycle(gen: number, patch: any, err: string?)
+	if fetchPending ~= gen then
+		return
+	end
+	fetchPending = nil
+	if watchdogTimer ~= nil then
+		watchdogTimer:cancel()
+		watchdogTimer = nil
+	end
 	local cb = onPart
 	if cb then
 		if err ~= nil then
@@ -203,13 +220,29 @@ end
 -- the checks and patch math run inside the cb under its own `fetch` budget. A
 -- cycle that never starts a fetch (no key, fetch raise) finishes inline;
 -- fetch-raise and cb-fire are mutually exclusive, so delivery stays
--- exactly-once per cycle.
+-- exactly-once per cycle. A fetch that never answers is failed by the
+-- watchdog: the host sees a real error (last-good data kept, aged by the
+-- renderer's per-provider gate) and the loop re-arms instead of dying.
 local function startCycle(gen: number)
 	local key = keys.resolve("opencode")
 	if type(key) ~= "string" then
+		fetchPending = gen
 		finishCycle(gen, nil, "no key")
 		return
 	end
+	fetchPending = gen
+	-- Watchdog shares the generation guard: firing it delivers the error AND
+	-- supersedes the cycle (fetchPending = nil below, then finishCycle's
+	-- scheduleNext bumps `generation`), so a late fetch callback for this
+	-- generation hits `generation ~= gen` and is dropped — it can never
+	-- finish a second time or open a second poller chain.
+	watchdogTimer = tern.timer(FETCH_TIMEOUT_MS + 5000, function()
+		if fetchPending ~= gen then
+			return -- already delivered (or superseded by refresh); not ours
+		end
+		watchdogTimer = nil
+		finishCycle(gen, nil, "opencode fetch timeout (watchdog)")
+	end)
 	local ok, err = pcall(tern.fetch, QUOTA_API, {
 		headers = {
 			Authorization = "Bearer " .. key,

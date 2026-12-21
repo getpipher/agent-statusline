@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSnapshot, snapshotPath, configPath, createSnapshotReader, parseRotateConfig } from "../src/read.ts";
-import { renderRows, moneyLine, heat, paceFromOverSec, rotateOn, resetRotationState, type SlTheme } from "../src/render.ts";
+import { renderRows, moneyLine, heat, paceFromOverSec, rotateOn, resetRotationState, providerFresh, type SlTheme } from "../src/render.ts";
 import { currentRepoName } from "../src/index.ts";
 import { getSessionAccentHex, nameToHash } from "../src/accent.ts";
 import type { AslSnapshot } from "../src/read.ts";
@@ -72,23 +72,26 @@ test("full snapshot → all six row kinds, exact ANSI strings", () => {
   assert.deepEqual(lines, EXPECTED_FULL);
 });
 
-test("stale snapshot → dim `· stale Xm` chip appended to the info row only", () => {
+test("stale snapshot → dim `· stale Xm` chip on info row; provider rows degrade to a reason row", () => {
   resetRotationState(); // anchor the zai block so line-shape assertions hold
   const now = snap.updatedMs + 450_000; // 7.5 min → "stale 7m"
   const lines = renderRows(snap, { theme, now, stamp: { omp: "19.8.6", asl: "0.1.0", tern: "1.0.1" } });
-  assert.equal(lines.length, EXPECTED_FULL.length);
+  // zai/GO fetched 22 min before NOW (22.5 min at `now`) → past the 6-min
+  // per-provider gate: the two percentage rows collapse into ONE degraded
+  // reason row (never frozen percentages as current, never silent).
+  assert.equal(lines.length, EXPECTED_FULL.length - 1);
+  assert.equal(lines[3], ` ${dim("󰚯")} ${dim("zai")} ${dim("stale 11m")}`);
   // Same rows, later clock: updatedMs is 09:58:00, +7m30s → the info row re-renders at 10:05.
   const fresh = ` ${dim("󰥔")} ${[dim("Thu 10:05"), dim("1 Jumādá al-ūlá 1448 (19 Nov 2026)"), dim("Jakarta")].join(sep)}`;
   assert.equal(lines[0], `${fresh}${sep}${dim("stale 7m")}`);
   // now-dependent rows: the prayers countdown subtracts elapsed since computedAtMs
   // (09:58:00) — at 10:05:30 the Asr countdown shrank from 5h 07m to 5h 01m; money and
-  // versions are byte-identical to the fresh render; window rows keep grammar with moved
-  // countdowns — and no stale chip leaks onto any row but info.
+  // versions are byte-identical to the fresh render — and no stale chip leaks
+  // onto any row but info.
   assert.match(lines[1], /Asr 15:07 \(5h 01m\)/);
   assert.equal(lines[2], EXPECTED_FULL[2]);
-  assert.equal(lines[lines.length - 1], EXPECTED_FULL[EXPECTED_FULL.length - 1]);
-  assert.match(lines[3], /30m under.*3h 36m/); // 13:42 from 10:05:30
-  assert.equal(lines.slice(1).some((l) => l.includes("stale")), false);
+  // "stale" appears exactly twice: the info-row chip and the degraded row.
+  assert.equal(lines.filter((l) => l.includes("stale")).length, 2);
   // 5-min boundary: exactly at the threshold → fresh; a second over → chip.
   const atThreshold = renderRows(snap, { theme, now: snap.updatedMs + 300_000 });
   assert.match(atThreshold[0], /Thu 10:03/);
@@ -193,7 +196,11 @@ test("rotation: renders spaced exactly 30 s (omp widget tick) keep advancing —
   // Regression: floor(now/5000) % groups advanced the bucket by 6 ≡ 0 (mod 3)
   // per 30 s tick, pinning every render to the same provider. Render-driven
   // stepping must cycle all three instead.
-  const withCodex = { ...snap, codex: { fetchedMs: NOW, windows: [{ label: "5hrs", usagePct: 25, elapsedPct: 60, paceOverSec: -6300, resetMs: NOW + 7_200_000 }] } };
+  // Fresh fetchedMs on every provider: the fixture's own stamps are 22 min
+  // old at NOW, so without this the 6-min gate drops zai/GO and only codex
+  // could cycle. Stamped at NOW: fresh for the first render, still ≤150 s
+  // old at the loop's last tick.
+  const withCodex = { ...snap, zai: { ...snap.zai!, fetchedMs: NOW }, opencode: { ...snap.opencode!, fetchedMs: NOW }, codex: { fetchedMs: NOW, windows: [{ label: "5hrs", usagePct: 25, elapsedPct: 60, paceOverSec: -6300, resetMs: NOW + 7_200_000 }] } };
   resetRotationState();
   const prov = (now: number): string | undefined => renderRows(withCodex, { theme, now }).find((l) => l.includes(dim("zai")) || l.includes(dim("GO")) || l.includes(dim("codex")))?.match(/zai|GO|codex/)?.[0];
   const seen = new Set<string>();
@@ -205,16 +212,16 @@ test("rotation: renders spaced exactly 30 s (omp widget tick) keep advancing —
   assert.equal(seen.size, 3);
 });
 
-test("rotation: stale codex drops out of the cycle", () => {
+test("rotation: stale codex degrades to a reason row, never frozen percentages", () => {
   const withCodex = { ...snap, codex: { fetchedMs: NOW - 360_001, windows: [{ label: "5hrs", usagePct: 25, elapsedPct: 60, paceOverSec: -6300, resetMs: NOW + 7_200_000 }] } };
   resetRotationState();
-  // Cycle covers zai/GO only: renders step zai → GO → zai, never codex.
+  // Cycle covers all three providers; codex's turn shows its reason row.
   assert.match(renderRows(withCodex, { theme, now: NOW }).join("\n"), /zai/);
-  assert.equal(renderRows(withCodex, { theme, now: NOW + 5000 }).some((l) => l.includes(dim("codex"))), false);
-  assert.match(renderRows(withCodex, { theme, now: NOW + 10000 }).join("\n"), /zai/);
-  assert.equal(renderRows(withCodex, { theme, now: NOW + 10000 }).some((l) => l.includes(dim("codex"))), false);
+  assert.equal(renderRows(withCodex, { theme, now: NOW + 5000 }).some((l) => l.includes("25%/60%")), false);
+  assert.match(renderRows(withCodex, { theme, now: NOW + 10000 }).join("\n"), /codex.*stale 6m/);
+  assert.equal(renderRows(withCodex, { theme, now: NOW + 10000 }).some((l) => l.includes("25%/60%")), false);
   // Freshness is codex's own fetchedMs, not the snapshot clock: fresh codex
-  // rejoins the cycle (zai → GO → codex across stepped renders).
+  // rejoins the cycle with real rows (zai → GO → codex across stepped renders).
   resetRotationState();
   const freshCodex = { ...snap, codex: { fetchedMs: NOW, windows: [{ label: "5hrs", usagePct: 25, elapsedPct: 60, paceOverSec: -6300, resetMs: NOW + 7_200_000 }] } };
   renderRows(freshCodex, { theme, now: NOW });
@@ -245,6 +252,71 @@ test("rotateOn: undefined/true/'on' → on; false/'off' → off", () => {
   assert.equal(rotateOn(1 as unknown as boolean), true);
   assert.equal(rotateOn(false), false);
   assert.equal(rotateOn("off"), false);
+});
+test("freshness: stale zai/GO degrade to a reason row, never frozen percentages", () => {
+  // Regression: zai fetched ~2 h earlier with errors.zai = "no key" still
+  // rendered "5hrs 21%/56%" as current — the gate was codex-only. Every
+  // provider now gates on its own fetchedMs, and a stale/errored provider
+  // shows ONE degraded row instead of vanishing (the host bumps updatedMs on
+  // error publishes, so the global stale chip never fires for it).
+  const win = (usagePct: number) => ({ label: "5hrs", usagePct, elapsedPct: 26, paceOverSec: -1800, resetMs: NOW + 7_200_000 });
+  const stale = { ...snap, zai: { fetchedMs: NOW - 7_200_000, windows: [win(21)] }, opencode: { fetchedMs: NOW - 7_200_000, windows: [win(74)] } };
+  resetRotationState();
+  for (const t of [NOW, NOW + 5000, NOW + 10000, NOW + 15000]) {
+    const lines = renderRows(stale, { theme, now: t });
+    assert.equal(lines.some((l) => l.includes("21%/26%")), false, `frozen zai % must not render at ${t}`);
+    assert.equal(lines.some((l) => l.includes("74%/26%")), false, `frozen GO % must not render at ${t}`);
+    // A degraded row for the provider on rotation duty is always visible.
+    assert.equal(lines.some((l) => l.includes(dim("zai")) || l.includes(dim("GO"))), true, `a degraded row must show at ${t}`);
+  }
+  resetRotationState(); // re-anchor: the loop above advanced rotation past zai
+  assert.equal(renderRows(stale, { theme, now: NOW })[3], ` ${dim("󰚯")} ${dim("zai")} ${dim("stale 120m")}`);
+  // Fresh data renders normally again: zai fresh, GO still stale → zai rows,
+  resetRotationState();
+  const zaiFresh = { ...stale, zai: { fetchedMs: NOW, windows: [win(21)] } };
+  assert.match(renderRows(zaiFresh, { theme, now: NOW }).join("\n"), /5hrs 21%\/26%/);
+  assert.equal(renderRows(zaiFresh, { theme, now: NOW + 5000 }).some((l) => l.includes(dim("GO"))), true);
+  // Fresh GO only → first render anchors on zai's degraded row; one step
+  // later GO's real rows show, then zai degrades again on the next step.
+  resetRotationState();
+  const goFresh = { ...stale, opencode: { fetchedMs: NOW, windows: [win(74)] } };
+  assert.equal(renderRows(goFresh, { theme, now: NOW })[3], ` ${dim("󰚯")} ${dim("zai")} ${dim("stale 120m")}`);
+  assert.match(renderRows(goFresh, { theme, now: NOW + 5000 }).join("\n"), /5hrs 74%\/26%/);
+  assert.equal(renderRows(goFresh, { theme, now: NOW + 10000 }).some((l) => l.includes(dim("zai"))), true);
+});
+
+test("freshness: errored provider keeps last-good rows only while fresh; stale error shows the reason", () => {
+  const win = { label: "5hrs", usagePct: 21, elapsedPct: 26, paceOverSec: -1800, resetMs: NOW + 7_200_000 };
+  // errors.zai set but fetchedMs fresh → last-good is current enough; render.
+  const freshError = { ...snap, errors: { zai: "no key" }, zai: { fetchedMs: NOW, windows: [win] } };
+  resetRotationState();
+  assert.match(renderRows(freshError, { theme, now: NOW }).join("\n"), /5hrs 21%\/26%/);
+  // Same error, fetchedMs aged out → degraded row naming the error, no frozen %,
+  // and no reliance on the global stale chip (updatedMs stays fresh on errors).
+  const staleError = { ...snap, errors: { zai: "no key" }, zai: { fetchedMs: NOW - 360_001, windows: [win] } };
+  resetRotationState();
+  assert.equal(renderRows(staleError, { theme, now: NOW })[3], ` ${dim("󰚯")} ${dim("zai")} ${dim("no key")}`);
+  assert.equal(renderRows(staleError, { theme, now: NOW }).some((l) => l.includes("21%/26%")), false);
+});
+
+test("providerFresh: 6-min ceiling on its own fetchedMs, missing/future/zero is stale", () => {
+  const p = (fetchedMs: number) => ({ fetchedMs, windows: [] });
+  assert.equal(providerFresh(p(NOW), NOW), true);
+  assert.equal(providerFresh(p(NOW - 360_000), NOW), true); // exactly at ceiling
+  assert.equal(providerFresh(p(NOW - 360_001), NOW), false); // one ms over
+  assert.equal(providerFresh(p(NOW + 1), NOW), false); // future
+  assert.equal(providerFresh(p(0), NOW), false);
+  assert.equal(providerFresh(p(-1), NOW), false);
+  assert.equal(providerFresh({ windows: [] }, NOW), false); // missing
+  assert.equal(providerFresh(undefined, NOW), false);
+  // Missing fetchedMs with windows present → degraded "no data" row, not %s.
+  const noStamp = { ...snap, zai: { windows: [{ label: "5hrs", usagePct: 21, elapsedPct: 26, paceOverSec: -1800, resetMs: NOW + 7_200_000 }] } };
+  resetRotationState();
+  assert.equal(renderRows(noStamp, { theme, now: NOW })[3], ` ${dim("󰚯")} ${dim("zai")} ${dim("no data")}`);
+  // No windows, no error, no stamp → contributes nothing at all.
+  resetRotationState();
+  const absent = { ...snap, zai: undefined, opencode: undefined, codex: undefined };
+  assert.equal(renderRows(absent, { theme, now: NOW }).length, 3);
 });
 
 const codexFixture = {
@@ -283,9 +355,12 @@ test("Codex renders both quota windows without billing details", () => {
 test("Codex quota expires against its own timestamp, not the snapshot clock", () => {
   // NOW + 355 s is still fresh (≤ 6 min) AND lands in the codex rotation bucket
   // (offset ≡ +10 s mod 15 s). NOW + 370 s is past the max age AND still in a
-  // codex bucket — codex drops out of the cycle instead of rendering stale.
+  // codex bucket — codex degrades to a reason row instead of rendering stale.
   assert.equal(codexRows(NOW + 355_000).length, 2);
-  assert.deepEqual(codexRows(NOW + 370_001), []);
+  const expired = codexRows(NOW + 370_001);
+  assert.equal(expired.length, 1);
+  assert.match(expired[0], /codex.*stale 6m/);
+  assert.equal(expired[0].includes("25%/60%"), false);
 });
 
 test("escalation band: next prayer inside escalateMinutes tints warning", () => {
@@ -436,7 +511,7 @@ test("accent wraps glyphs + labels only; values keep semantic tokens", () => {
 });
 
 test("window edges: >100% reads 100%+, zero pace reads `0m under`, heat bands", () => {
-  const over = { ...snap, zai: { windows: [{ label: "7DAY", usagePct: 105, elapsedPct: 45, paceOverSec: 0, resetMs: NOW + 60_000 }] }, opencode: undefined };
+  const over = { ...snap, zai: { fetchedMs: NOW, windows: [{ label: "7DAY", usagePct: 105, elapsedPct: 45, paceOverSec: 0, resetMs: NOW + 60_000 }] }, opencode: undefined };
   const lines = renderRows(over, { theme, now: NOW });
   assert.match(lines[3], /\x1b\[38;2;222;88;92m7DAY 100%\+\/45%/);
   assert.match(lines[3], /\x1b\[38;2;126;231;135m0m under/);

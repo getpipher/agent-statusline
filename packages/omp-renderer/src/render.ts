@@ -142,8 +142,38 @@ function providerLines(theme: SlTheme, providerLabel: string, data: AslProvider,
   return data.windows.map((w) => ` ${glyph("󰚯")} ${glyph(providerLabel)} ${windowSeg(theme, w, now)}`);
 }
 
+// Degraded (errored / stale) provider: ONE dim reason row instead of frozen
+// percentages. The host bumps the global updatedMs on EVERY publish —
+// including error publishes — so the info-row `stale Xm` chip can never fire
+// for a dead poller; this row is the only UI signal that the provider is
+// down. Prefers the host's recorded error, else ages the last-good fetch.
+export function degradedLine(theme: SlTheme, providerLabel: string, data: AslProvider | undefined, err: string | null | undefined, now: number, accent: AccentFn | null): string {
+  const glyph = accent ?? ((t: string) => theme.fg("dim", t));
+  const fetchedMs = data?.fetchedMs;
+  const reason = err
+    ? err
+    : typeof fetchedMs === "number" && fetchedMs > 0 && fetchedMs <= now
+      ? `stale ${Math.floor((now - fetchedMs) / 60_000)}m`
+      : "no data";
+  return ` ${glyph("󰚯")} ${glyph(providerLabel)} ${theme.fg("dim", reason)}`;
+}
+
 const STALE_AFTER_MS = 5 * 60_000;
-const CODEX_MAX_AGE_MS = 6 * 60_000;
+// last good fetch is older than this renders NO percentage rows — frozen
+// usage/elapsed/pace numbers presented as current are worse than no row.
+// Missing / zero / future fetchedMs counts as stale: the host only stamps
+// fetchedMs on a successful fetch, so anything else is never-current data.
+const PROVIDER_MAX_AGE_MS = 6 * 60_000;
+
+export function providerFresh(provider: AslProvider | undefined, now: number): boolean {
+  const fetchedMs = provider?.fetchedMs;
+  return (
+    typeof fetchedMs === "number" &&
+    fetchedMs > 0 &&
+    fetchedMs <= now &&
+    now - fetchedMs <= PROVIDER_MAX_AGE_MS
+  );
+}
 
 // `updatedMs` older than 5 min → minutes count for the info-row chip; null = fresh.
 export function staleMinutes(snap: AslSnapshot, now: number): number | null {
@@ -284,22 +314,42 @@ export function renderRows(snap: AslSnapshot, env: RenderEnv): string[] {
     const money = moneyLine(theme, snap.money, sep, accent, env.repo);
     if (money) lines.push(money);
   }
-  // Provider quota rows rotate: fixed order zai → GO → codex, only providers
-  // with windows (codex also gated on its own freshness) participate, and the
-  // visible group advances one provider per render with ≥5 s between advances
-  // (module state — see currentGroupIndex for why a time bucket cannot work).
+  // Provider quota rows rotate: fixed order zai → GO → codex, every provider
+  // gated on its own fetchedMs (6 min), not the global snapshot clock — a dead
+  // poller can never freeze its last-good percentages in place as current.
+  // A provider that is enabled but errored/stale (or has data but no fresh
+  // fetch) contributes a ONE-LINE degraded group — `zai no key` /
+  // `zai stale 12m` — instead of vanishing: the host bumps updatedMs on
+  // error publishes too, so the global `stale Xm` chip would never fire.
+  // Never-shown-when-absent: a provider with neither windows nor an error
+  // and no fetch stamp contributes nothing (no placeholder lie).
+  // The visible group advances one provider per render with ≥5 s between
+  // advances (module state — see currentGroupIndex for why a time bucket
+  // cannot work).
   const rot = env.rotate ?? {};
   const groups: string[][] = [];
-  if (snap.zai && snap.zai.windows.length > 0 && rotateOn(rot.zai)) {
-    groups.push(providerLines(theme, "zai", snap.zai, now, accent));
+  if (rotateOn(rot.zai)) {
+    if (snap.zai && snap.zai.windows.length > 0 && providerFresh(snap.zai, now)) {
+      groups.push(providerLines(theme, "zai", snap.zai, now, accent));
+    } else if (snap.errors?.zai || (snap.zai && snap.zai.windows.length > 0)) {
+      groups.push([degradedLine(theme, "zai", snap.zai, snap.errors?.zai, now, accent)]);
+    }
   }
-  if (snap.opencode && snap.opencode.windows.length > 0 && rotateOn(rot.opencode)) {
+  if (rotateOn(rot.opencode)) {
     // Display label "GO" matches the Tern widget naming; internal keys stay "opencode".
-    groups.push(providerLines(theme, "GO", snap.opencode, now, accent));
+    if (snap.opencode && snap.opencode.windows.length > 0 && providerFresh(snap.opencode, now)) {
+      groups.push(providerLines(theme, "GO", snap.opencode, now, accent));
+    } else if (snap.errors?.opencode || (snap.opencode && snap.opencode.windows.length > 0)) {
+      groups.push([degradedLine(theme, "GO", snap.opencode, snap.errors?.opencode, now, accent)]);
+    }
   }
   const codex = snap.codex;
-  if (codex?.fetchedMs && codex.fetchedMs > 0 && codex.fetchedMs <= now && now - codex.fetchedMs <= CODEX_MAX_AGE_MS && rotateOn(rot.codex)) {
-    groups.push(providerLines(theme, "codex", codex, now, accent));
+  if (rotateOn(rot.codex)) {
+    if (codex && codex.windows.length > 0 && providerFresh(codex, now)) {
+      groups.push(providerLines(theme, "codex", codex, now, accent));
+    } else if (codex && codex.windows.length > 0) {
+      groups.push([degradedLine(theme, "codex", codex, null, now, accent)]);
+    }
   }
   if (groups.length > 0) lines.push(...groups[currentGroupIndex(now, groups.length)]);
   if (env.stamp) {
