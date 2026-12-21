@@ -38,3 +38,13 @@ jobs:
 
       - name: check-pins harness tests
         run: bash test/check-pins.test.sh
+
+      - name: Luau tests
+        run: |
+          curl -fsSL -o /tmp/luau.zip https://github.com/luau-lang/luau/releases/download/0.751/luau-ubuntu.zip
+          echo "5078ded062b0fbc9a9250974b4bcaa6cd10886c24ca4cefa75ef6ab6bd4af1e9  /tmp/luau.zip" | sha256sum -c -
+          unzip -o -j /tmp/luau.zip luau -d "$RUNNER_TEMP/luau"
+          chmod +x "$RUNNER_TEMP/luau/luau"
+          export PATH="$RUNNER_TEMP/luau:$PATH"
+          luau test/quota-watchdog.test.luau
+          luau test/quota-codex-poll.test.luau

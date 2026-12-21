@@ -10,8 +10,8 @@
 -- Rotation is NOT gated by the focused pane's model: every active
 -- subscription with quota data participates, one notch per tick. Per-provider
 -- participation is set via the Rotate Subs palette command (config keys
--- rotZai/rotOpen/rotCodex, default on); codex additionally drops out of the
--- rotation while its snapshot is stale.
+-- rotZai/rotOpen/rotCodex, default on); every provider additionally degrades
+-- to a one-line reason row while its snapshot is stale (6-min fetchedMs gate).
 local format = require("./lib/format")
 local windows = require("./lib/windows")
 local codex = require("./lib/quota_codex")
@@ -69,6 +69,51 @@ end
 -- Window length for a stored quota window (shared helper in lib/windows).
 local function windowLen(w: AslWindow): number
 	return windows.lenFor(w)
+end
+
+-- Per-provider freshness ceiling for zai/GO (mirrors the omp renderer's
+-- providerFresh): fetchedMs missing, zero, future, or older than 6 min is
+-- stale — the host only stamps it on a successful fetch, so anything else
+-- must not render frozen percentages as current.
+local QUOTA_MAX_AGE_MS = 6 * 60 * 1000
+local function quotaFresh(data: any, now: number): boolean
+	local fetched = if type(data) == "table" then data.fetchedMs else nil
+	return type(fetched) == "number" and fetched > 0 and fetched <= now and now - fetched <= QUOTA_MAX_AGE_MS
+end
+
+-- Degraded (errored / stale) provider: ONE dim reason slot / card row instead
+-- of frozen percentages. The host bumps updatedMs on error publishes too, so
+-- no global stale chip ever fires for a dead poller — this is the only UI
+-- signal that the provider is down. Prefers the host's recorded error, else
+-- ages the last-good fetch. Bar stays nil (no % to show honestly).
+local function quotaDegraded(providerLabel: string, data: any, err: any, now: number): string
+	local fetched = if type(data) == "table" then data.fetchedMs else nil
+	if type(err) == "string" and err ~= "" then
+		return providerLabel .. " " .. err
+	end
+	if type(fetched) == "number" and fetched > 0 and fetched <= now then
+		return providerLabel .. " stale " .. tostring(math.floor((now - fetched) / 60000)) .. "m"
+	end
+	return providerLabel .. " no data"
+end
+
+local function degradedSlots(providerLabel: string, data: any, err: any, now: number): { any }
+	local slots: { any } = tern.json.array({})
+	slots[#slots + 1] = {
+		icon = "gauge",
+		text = quotaDegraded(providerLabel, data, err, now),
+		tone = "muted",
+		command = EXPAND,
+	}
+	return slots
+end
+
+local function degradedRow(providerLabel: string, data: any, err: any, now: number): { any }
+	return {
+		label = providerLabel,
+		text = quotaDegraded(providerLabel, data, err, now),
+		tone = "muted",
+	}
 end
 
 local function fmtMoney(usd: number): string
@@ -315,18 +360,53 @@ local function rebuild()
 
 	-- Disabled providers build EMPTY arrays/nil bar instead of being skipped,
 	-- so statusCandidates and quotaWidgetRows stay gate-free: empty inputs
-	-- simply contribute nothing. Codex keeps both its enable gate AND the
-	-- freshness gate (stale Codex data is hidden, even mid-rotation).
-	segZaiSlots = if enabled("zai") then quotaSlots("zai", snapshot.zai) else tern.json.array({})
-	segOpenSlots = if enabled("opencode") then quotaSlots("GO", snapshot.opencode) else tern.json.array({})
-	widgetZaiRows = if enabled("zai") then windowRowsFrom("zai", snapshot.zai, now) else tern.json.array({})
-	widgetOpenRows = if enabled("opencode") then windowRowsFrom("GO", snapshot.opencode, now) else tern.json.array({})
-	widgetZaiBar = if enabled("zai") then barFrom(snapshot.zai) else nil
-	widgetOpenBar = if enabled("opencode") then barFrom(snapshot.opencode) else nil
-	local codexData = if enabled("codex") and codex.fresh(snapshot.codex, now) then snapshot.codex else nil
-	segCodexSlots = quotaSlots("cx", codexData)
-	widgetCodexRows = windowRowsFrom("codex", codexData, now)
-	widgetCodexBar = barFrom(codexData)
+	-- simply contribute nothing. Every enabled provider keeps its freshness
+	-- gate (zai/GO: 6-minute fetchedMs ceiling; codex: its own 2 × poll
+	-- gate). An enabled provider that is errored/stale instead of fresh
+	-- contributes a ONE-LINE degraded slot/row (`zai no key`, `zai stale
+	-- 12m`) — never frozen percentages, and never silence: the host bumps
+	-- updatedMs on error publishes too, so no global stale chip can fire.
+	-- A provider with no data and no error contributes nothing (no lie).
+	local errors = if type(snapshot.errors) == "table" then snapshot.errors else nil
+	if enabled("zai") and quotaFresh(snapshot.zai, now) then
+		segZaiSlots = quotaSlots("zai", snapshot.zai)
+		widgetZaiRows = windowRowsFrom("zai", snapshot.zai, now)
+		widgetZaiBar = barFrom(snapshot.zai)
+	elseif enabled("zai") and ((errors ~= nil and errors.zai ~= nil) or (type(snapshot.zai) == "table" and type(snapshot.zai.windows) == "table" and #snapshot.zai.windows > 0)) then
+		segZaiSlots = degradedSlots("zai", snapshot.zai, errors and errors.zai, now)
+		widgetZaiRows = tern.json.array({ degradedRow("zai", snapshot.zai, errors and errors.zai, now) })
+		widgetZaiBar = nil
+	else
+		segZaiSlots = tern.json.array({})
+		widgetZaiRows = tern.json.array({})
+		widgetZaiBar = nil
+	end
+	if enabled("opencode") and quotaFresh(snapshot.opencode, now) then
+		segOpenSlots = quotaSlots("GO", snapshot.opencode)
+		widgetOpenRows = windowRowsFrom("GO", snapshot.opencode, now)
+		widgetOpenBar = barFrom(snapshot.opencode)
+	elseif enabled("opencode") and ((errors ~= nil and errors.opencode ~= nil) or (type(snapshot.opencode) == "table" and type(snapshot.opencode.windows) == "table" and #snapshot.opencode.windows > 0)) then
+		segOpenSlots = degradedSlots("GO", snapshot.opencode, errors and errors.opencode, now)
+		widgetOpenRows = tern.json.array({ degradedRow("GO", snapshot.opencode, errors and errors.opencode, now) })
+		widgetOpenBar = nil
+	else
+		segOpenSlots = tern.json.array({})
+		widgetOpenRows = tern.json.array({})
+		widgetOpenBar = nil
+	end
+	if enabled("codex") and codex.fresh(snapshot.codex, now) then
+		segCodexSlots = quotaSlots("cx", snapshot.codex)
+		widgetCodexRows = windowRowsFrom("codex", snapshot.codex, now)
+		widgetCodexBar = barFrom(snapshot.codex)
+	elseif enabled("codex") and type(snapshot.codex) == "table" and type(snapshot.codex.windows) == "table" and #snapshot.codex.windows > 0 then
+		segCodexSlots = degradedSlots("cx", snapshot.codex, nil, now)
+		widgetCodexRows = tern.json.array({ degradedRow("codex", snapshot.codex, nil, now) })
+		widgetCodexBar = nil
+	else
+		segCodexSlots = tern.json.array({})
+		widgetCodexRows = tern.json.array({})
+		widgetCodexBar = nil
+	end
 
 	-- Rebuild widget groups in the fixed rotation order zai → GO → codex;
 	-- providers with no rows contribute no group (nothing to show).
