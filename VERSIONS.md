@@ -8,11 +8,13 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 
 | Surface | Version | Source of truth | How it ships |
 |---|---|---|---|
-| omp renderer (`asl` in omp pane) | **0.2.17** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
-| Tern plugin (`asl` in Tern panel) | **0.2.17** | `plugin.toml:4` + `host.luau:129` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
+| omp renderer (`asl` in omp pane) | **0.2.18** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
+| Tern plugin (`asl` in Tern panel) | **0.2.18** | `plugin.toml:4` + `host.luau:129` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
 | Repo root package | 0.1.0 (dead) | `package.json` (`"private"`) | Never published; ignore |
 
 **Status 2026-12-21: Tern 1.0.0 → 1.0.1 re-pin only — no lockstep bump, no tag/publish. asl stays 0.2.17. `TERN_PIN` / `tern_pin=` moved to 1.0.1 (`5803524`); `tern plugin types` regen 158,563 bytes (sha256 `7fc8a395…`, 3,268 lines) vs committed 1.0.0 defs 156,617 bytes (`1348d366…`): diff 46 additions / 14 deletions, 13 comment-only, one code change `CanvasAction.value: string?` → `(string | number)?`, new optional `WidgetCardSlider` type; verdict COMPATIBLE (declare tern block byte-identical, all 23 used tern.* paths unchanged). OMP pin unchanged (19.8.6).**
+**Status 2026-12-22: 0.2.18 RELEASED — annotated tag `v0.2.18` on this bump (plain patch, no re-pin: pins stay omp 19.8.6 / Tern 1.0.1). Lockstep bump only: renderer `packages/omp-renderer/package.json`, `plugin.toml` and `host.luau` `PLUGIN_VERSION` move together to 0.2.18; carries the stale-quota fix (PR #32, merge `9f73453`).**
+
 
 **Status 2026-12-21: lockstep bump 0.2.17 — rides the Tern 1.0.0 re-pin
 (`chore/repin-tern-1.0.0`, `TERN_PIN` 1.0.0). Lockstep bump only, no
