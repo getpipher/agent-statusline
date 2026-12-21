@@ -45,6 +45,6 @@ jobs:
           echo "5078ded062b0fbc9a9250974b4bcaa6cd10886c24ca4cefa75ef6ab6bd4af1e9  /tmp/luau.zip" | sha256sum -c -
           unzip -o -j /tmp/luau.zip luau -d "$RUNNER_TEMP/luau"
           chmod +x "$RUNNER_TEMP/luau/luau"
-          echo "$RUNNER_TEMP/luau" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/luau:$PATH"
           luau test/quota-watchdog.test.luau
           luau test/quota-codex-poll.test.luau
