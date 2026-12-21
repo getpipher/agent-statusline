@@ -177,10 +177,10 @@ end
 -- watchdog: the host sees a real error (last-good data kept, aged by the
 -- renderer's per-provider gate) and the loop re-arms instead of dying.
 local function startCycle(gen: number)
-	local key = keys.resolve("zai")
+	local key, keyError = keys.resolve("zai")
 	if type(key) ~= "string" then
 		fetchPending = gen
-		finishCycle(gen, nil, "no key")
+		finishCycle(gen, nil, keyError or "no key")
 		return
 	end
 	fetchPending = gen

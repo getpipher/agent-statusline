@@ -13,7 +13,7 @@
 //   6 drift     ⚠ pins drift: omp <found> ≠ <pin> … — VERSIONS.md §4   only on pin drift, first 60 s of session (non-rotating)
 import { formatReset, formatResetAbs, formatWeekday } from "./format.ts";
 import type { AccentFn, SessionAccentInputs } from "./accent.ts";
-import type { AslDeen, AslMoney, AslMoneyWindow, AslProvider, AslSnapshot, AslWindow } from "./read.ts";
+import type { AslDeen, AslMoneyWindow, AslProvider, AslSnapshot, AslWindow } from "./read.ts";
 import { OMP_PIN, TERN_PIN } from "./pins.ts";
 import { pinDrift } from "./versions.ts";
 
@@ -232,13 +232,34 @@ export function prayerLine(
   return ` ${glyph("󰣎")} ${cells.join(sep)}`;
 }
 
-export function moneyLine(theme: SlTheme, m: AslMoney, sep: string, accent: AccentFn | null, repo?: string): string | null {
+const MONEY_MAX_AGE_MS = 15 * 60_000;
+const HOUR_MS = 3_600_000;
+
+function moneyLine(theme: SlTheme, snap: AslSnapshot, sep: string, accent: AccentFn | null, now: number, repo?: string): string | null {
   // Option A: accent on the 󰄬 glyph + window labels; dollar values stay
   // success-green. omp labels the all-time window REPO (basename of its cwd) —
   // the snapshot's repoName is informational only, the label stays REPO. A
   // matching byRepo bucket (per-pane ledger) wins; invalid/missing buckets
-  // degrade to the global window (direct callers needed no new argument).
+  // degrade to the global window.
   const glyph = accent ?? ((t: string) => theme.fg("dim", t));
+  const err = snap.errors?.money;
+  if (err) return ` ${glyph("󰄬")} ${theme.fg("dim", `money ${err}`)}`;
+  const m = snap.money;
+  if (!m) return null;
+  const { asOfMs, dayEndsMs } = m;
+  // Mirrors lib/money_view.luau. Neither KV mtime nor global updatedMs
+  // says when this independent poller last completed a scan.
+  if (asOfMs === undefined || !(asOfMs > 0 && asOfMs <= now)
+      || dayEndsMs === undefined || !(dayEndsMs > asOfMs && Number.isFinite(dayEndsMs))) {
+    return ` ${glyph("󰄬")} ${theme.fg("dim", "money updating")}`;
+  }
+  const age = now - asOfMs;
+  if (age > MONEY_MAX_AGE_MS) {
+    return ` ${glyph("󰄬")} ${theme.fg("dim", `money stale ${Math.floor(age / 60_000)}m`)}`;
+  }
+  const dayCurrent = now < dayEndsMs;
+  const rollingCurrent = Math.floor(now / HOUR_MS) === Math.floor(asOfMs / HOUR_MS);
+  const updating = (label: string) => `${glyph(label)} ${theme.fg("dim", "updating")}`;
   const seg = (label: string, w: AslMoneyWindow | undefined): string | null => {
     if (!w) return null;
     const parens = w.tokens !== undefined ? ` ${theme.fg("dim", `(${fmtTokens(w.tokens)})`)}` : "";
@@ -246,7 +267,12 @@ export function moneyLine(theme: SlTheme, m: AslMoney, sep: string, accent: Acce
   };
   const scoped = repo ? m.byRepo?.[repo] : undefined;
   const repoWindow = scoped && Number.isFinite(scoped.usd) && (scoped.tokens === undefined || Number.isFinite(scoped.tokens)) ? scoped : m.repo;
-  const parts = [seg("REPO", repoWindow), seg("DAY", m.day), seg("7DAY", m.d7), seg("30DAY", m.d30)].filter((s) => s !== null);
+  const parts = [
+    seg("REPO", repoWindow),
+    dayCurrent ? seg("DAY", m.day) : updating("DAY"),
+    rollingCurrent ? seg("7DAY", m.d7) : updating("7DAY"),
+    rollingCurrent ? seg("30DAY", m.d30) : updating("30DAY"),
+  ].filter((s) => s !== null);
   if (parts.length === 0) return null;
   return ` ${glyph("󰄬")} ${parts.join(sep)}`;
 }
@@ -310,10 +336,8 @@ export function renderRows(snap: AslSnapshot, env: RenderEnv): string[] {
   const lines: string[] = [];
   lines.push(infoLine(theme, snap, sep, accent, now));
   if (snap.deen?.prayers.length) lines.push(prayerLine(theme, snap.deen, sep, accent, escalateMinutes, now, snap.updatedMs));
-  if (snap.money) {
-    const money = moneyLine(theme, snap.money, sep, accent, env.repo);
-    if (money) lines.push(money);
-  }
+  const money = moneyLine(theme, snap, sep, accent, now, env.repo);
+  if (money) lines.push(money);
   // Provider quota rows rotate: fixed order zai → GO → codex, every provider
   // gated on its own fetchedMs (6 min), not the global snapshot clock — a dead
   // poller can never freeze its last-good percentages in place as current.

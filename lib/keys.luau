@@ -14,21 +14,22 @@
 --   4. zai only: $HOME/.pi/agent/auth.json — same fallback file omp-statusline
 --      resolves (src/index.ts PI_AUTH_JSON); shape is quota/zai.ts readZaiKey:
 --      a JSON object whose "zai" member holds {"key": "<string>"}.
--- Resolved fresh on every call; every lookup is fail-soft (nil, never raises).
+-- Resolved fresh on every call. A failed read is reported only when no rung
+-- returns a key; provider and filesystem error details never leave the ladder.
 -- The keys file holds plaintext secrets in the user-scoped Tern state dir —
 -- same at-rest model as ~/.pi/agent/auth.json (mode 600, user-owned dir).
 local M = {}
 
 -- Where the keys file lives: the plugin's own data dir (tern.plugin.data —
 -- the same directory that holds kv.json), so the path is host-independent.
-local function keysFilePath(): string
+local function keysFilePath(): (string, boolean)
 	local okData, data = pcall(function()
 		return tern.plugin.data
 	end)
 	if okData and type(data) == "string" and data ~= "" then
-		return data .. "/keys.json"
+		return data .. "/keys.json", false
 	end
-	return ""
+	return "", not okData
 end
 
 -- Window-side entry point: the designed kv write (best-effort — the shared
@@ -77,70 +78,82 @@ end
 
 -- Rung 1: shared kv store. tern.kv.get can raise on read errors (stale mtime
 -- reread, invalid JSON), so it goes through pcall.
-local function kvKey(kind: string): string?
+local function kvKey(kind: string): (string?, boolean)
 	local ok, keys = pcall(tern.kv.get, "asl/keys")
 	if not ok or type(keys) ~= "table" then
-		return nil
+		return nil, not ok
 	end
-	return nonEmptyString(keys[kind])
+	return nonEmptyString(keys[kind]), false
 end
 
--- Rung 1b: keys file written by the window half (see header). Same fail-soft
--- shape checks as kvKey.
-local function fileKey(kind: string): string?
-	local path = keysFilePath()
-	if path == "" then
-		return nil
+local function readKeyFile(path: string): (any, boolean)
+	-- Missing optional files are normal, but Tern's fs.read raises on absence.
+	local okExists, exists = pcall(tern.fs.exists, path)
+	if not okExists or not exists then
+		return nil, not okExists
 	end
 	local okRead, raw = pcall(tern.fs.read, path)
 	if not okRead or type(raw) ~= "string" then
-		return nil
+		return nil, not okRead
 	end
 	local okJson, parsed = pcall(tern.json.decode, raw)
 	if not okJson or type(parsed) ~= "table" then
-		return nil
+		return nil, not okJson
 	end
-	return nonEmptyString(parsed[kind])
+	return parsed, false
 end
 
--- Rung 2: daemon environment.
-local function envKey(kind: string): string?
+-- Rung 2: keys file written by the window half.
+local function fileKey(kind: string): (string?, boolean)
+	local path, failed = keysFilePath()
+	if path == "" then
+		return nil, failed
+	end
+	local parsed, readFailed = readKeyFile(path)
+	return nonEmptyString(parsed and parsed[kind]), readFailed
+end
+
+-- Rung 3: daemon environment.
+local function envKey(kind: string): (string?, boolean)
 	local ok, v = pcall(tern.getenv, ENV_NAMES[kind])
 	if not ok then
-		return nil
+		return nil, true
 	end
-	return nonEmptyString(v)
+	return nonEmptyString(v), false
 end
 
--- Rung 3 (zai only): $HOME/.pi/agent/auth.json with {"zai":{"key":"…"}}.
--- Mirrors quota/zai.ts readZaiKey exactly: unreadable file, invalid JSON,
--- missing/typless zai member or key → nil.
-local function authJsonZaiKey(): string?
+-- Rung 4 (zai only): $HOME/.pi/agent/auth.json with {"zai":{"key":"…"}}.
+local function authJsonKey(kind: string): (string?, boolean)
+	if kind ~= "zai" then
+		return nil, false
+	end
 	local okHome, home = pcall(tern.getenv, "HOME")
 	if not okHome or type(home) ~= "string" or home == "" then
-		return nil
+		return nil, not okHome
 	end
-	local okRead, raw = pcall(tern.fs.read, home .. "/.pi/agent/auth.json")
-	if not okRead or type(raw) ~= "string" then
-		return nil
-	end
-	local okJson, parsed = pcall(tern.json.decode, raw)
-	if not okJson or type(parsed) ~= "table" then
-		return nil
-	end
-	local zai = parsed.zai
+	local parsed, failed = readKeyFile(home .. "/.pi/agent/auth.json")
+	local zai = parsed and parsed.zai
 	if type(zai) ~= "table" then
-		return nil
+		return nil, failed
 	end
-	return nonEmptyString(zai.key)
+	return nonEmptyString(zai.key), false
 end
 
-function M.resolve(kind: "zai" | "opencode"): string?
+local KEY_SOURCES = { kvKey, fileKey, envKey, authJsonKey }
+
+function M.resolve(kind: "zai" | "opencode"): (string?, string?)
 	if kind ~= "zai" and kind ~= "opencode" then
-		return nil
+		return nil, nil
 	end
-	return kvKey(kind) or fileKey(kind) or envKey(kind)
-		or (if kind == "zai" then authJsonZaiKey() else nil)
+	local failed = false
+	for _, lookup in ipairs(KEY_SOURCES) do
+		local key, readFailed = lookup(kind)
+		if key then
+			return key, nil
+		end
+		failed = failed or readFailed
+	end
+	return nil, if failed then "key read failed" else nil
 end
 
 return M
