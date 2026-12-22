@@ -270,6 +270,12 @@ function M.validateOpencode(key: string, fetchFn: any?, onDone: (verdict: string
 	end)
 	if not ok then
 		finish("unreachable", nil)
+	elseif not done then
+		-- tern.fetch returned without invoking the callback (daemon-side
+		-- drop): the probe never decided, so decide unreachable instead
+		-- of hanging with the key unstored. Persist keeps this branch
+		-- fail-open, same as a network error.
+		finish("unreachable", nil)
 	end
 end
 

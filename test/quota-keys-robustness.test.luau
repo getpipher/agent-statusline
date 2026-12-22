@@ -242,6 +242,18 @@ assert(merged.updatedMs == nil, "stored(): stamp is not a key")
 assert(keys.store({ zai = "zai-new", opencode = merged.opencode }), "re-store merge")
 assertEq(keys.resolve("opencode"), "kv-oc", "mixed-rung merge preserves opencode")
 
+-- 16. A fetch that returns without calling back (daemon-side drop) must
+--     still decide: unreachable, not a silent hang with nothing stored.
+local hangVerdict = nil
+keys.validateOpencode("sk-candidate", function() end, function(v) hangVerdict = v end)
+assertEq(hangVerdict, "unreachable", "dropped fetch callback is unreachable, not a hang")
+fetchResult = { status = 401, body = "" }
+fakeTern.fetch = function() end -- dropped callback
+saved = nil
+keys.persistValidated("", "oc-dropped", function(k) saved = k end, function() end)
+assert(saved ~= nil and saved.opencode == "oc-dropped", "dropped probe still persists (unreachable path)")
+fakeTern.fetch = function(_url, _opts, cb) cb(fetchResult, { toast = function() end }) end
+
 
 -- 16. Fresh-cx threading (P1): tern.fetch passes a fresh cx to the callback
 --     and the captured command cx is valid only during the call. The fake
