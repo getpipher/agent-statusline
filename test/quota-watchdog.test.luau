@@ -5,6 +5,7 @@
 -- module's globals are stubbed via getfenv, timers are captured, fetch
 -- callbacks are fired by hand. Run: luau test/quota-watchdog.test.luau
 local keys = require("../lib/keys")
+local omp_auth = require("../lib/omp_auth")
 local bridge = require("../lib/bridge")
 
 local now = 1795057200
@@ -43,8 +44,12 @@ local function makeEnv(keyValue, pollMsValue, quotaResponse)
 		fetch = function(_, _, cb)
 			fetchCalls += 1
 			fetchCb = cb
-			return nil
 		end,
+		process = {
+			run = function(_, _, cb)
+				cb({ status = 0, stdout = "", stderr = "", timed_out = false })
+			end,
+		},
 	}
 	env.os = { time = function() return now end }
 	env.keyValue = keyValue
@@ -67,8 +72,13 @@ local function runCase(modPath, env, kind, label)
 	keyOverride, keyError = nil, nil
 	pollOverride = if kind == "zai" then { zaiPollMs = 180000 } else { opencodePollMs = 180000 }
 	local m = require(modPath)
+	getfenv(omp_auth.readOpencodeKey).tern = env.tern
+	getfenv(omp_auth.readOpencodeKey).getenv = function() return nil end
+	getfenv(omp_auth.readZaiKey).tern = env.tern
+	getfenv(omp_auth.readZaiKey).getenv = function() return nil end
 	getfenv(m.start).tern = env.tern
 	getfenv(m.start).os = env.os
+	getfenv(m.start).bridge = bridge
 	local deliveries, lastPart, lastErr = 0, nil, nil
 	m.start(function(part, err)
 		deliveries += 1
