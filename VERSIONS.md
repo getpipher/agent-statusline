@@ -13,7 +13,18 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 | Repo root package | 0.1.0 (dead) | `package.json` (`"private"`) | Never published; ignore |
 
 
-**Status 2026-12-22: 0.2.21 PREPARED — native omp credential bridge (PR #37, merge `9cb9b01`): opencode-go and zai keys now read from `~/.omp/agent/agent.db` as the top ladder rung; pins stay omp 19.8.6 / Tern 1.0.1. Tagging pending.
+**Status 2026-12-22: 0.2.21 RELEASED — signed annotated tag `v0.2.21` on
+`8be5dcd`, no re-pin: pins stay omp 19.8.6 / Tern 1.0.1. Includes the native
+omp credential bridge (PR #37, merge `9cb9b01`): opencode-go and zai keys
+now read from `~/.omp/agent/agent.db` as the top ladder rung. Release run
+50971077253 passed on the tagged commit; npm `latest` is 0.2.21 and the
+exact tarball returned HTTP 200. Live install verified: `omp plugin install
+@getpipher/agent-statusline@0.2.21 --force` + `omp plugin doctor` show
+0.2.21, Tern `plugin link` of the `v0.2.21-8be5dcd` git-archive staging dir
+lists `agent-statusline 0.2.21 … ready`, the snapshot shows fresh
+zai/opencode `fetchedMs` with `errors: {}`, and a fresh isolated-tmux omp
+pane stamped `asl 0.2.21` with money/z.ai rows rendered (runtime omp
+19.8.9 pin-drift warning expected).**
 
 **Status 2026-12-22: 0.2.20 RELEASED — signed annotated tag `v0.2.20` on
 `7a446a4` (object `09c4c9f`), no re-pin: pins stay omp 19.8.6 / Tern 1.0.1.
