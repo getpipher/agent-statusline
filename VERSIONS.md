@@ -8,10 +8,15 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 
 | Surface | Version | Source of truth | How it ships |
 |---|---|---|---|
-| omp renderer (`asl` in omp pane) | **0.2.22** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
-| Tern plugin (`asl` in Tern panel) | **0.2.22** | `plugin.toml:4` + `host.luau:145` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
+| omp renderer (`asl` in omp pane) | **0.2.23** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
+| Tern plugin (`asl` in Tern panel) | **0.2.23** | `plugin.toml:4` + `host.luau:145` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
 | Repo root package | 0.1.0 (dead) | `package.json` (`"private"`) | Never published; ignore |
 
+
+**Status 2026-12-22: 0.2.23 releasing — lockstep bump only, no re-pin: pins
+stay omp 19.8.9 / Tern 1.0.1. Ships the 19.8.9 re-pin (PR #39, merge
+`5ab5ce4`) already audited above; Step 0 `check-pins.sh` PASS against the
+installed omp 19.8.9 / Tern 1.0.1.**
 
 **Status 2026-12-22: omp re-pinned to 19.8.9 on a re-pin branch after the §4
 drift audit (re-pin only, zero code changes; verdict COMPATIBLE — see §3).
