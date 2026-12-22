@@ -11,6 +11,7 @@
 -- (windows.monthlyWindowMs), not a rolling 30 days. Fail-soft: every failure
 -- delivers on_part(nil, reason) and the timer loop re-arms on every path.
 local keys = require("./keys")
+local omp_auth = require("./omp_auth")
 local bridge = require("./bridge")
 local windows = require("./windows")
 
@@ -224,45 +225,51 @@ end
 -- watchdog: the host sees a real error (last-good data kept, aged by the
 -- renderer's per-provider gate) and the loop re-arms instead of dying.
 local function startCycle(gen: number)
-	local key, keyError = keys.resolve("opencode")
-	if type(key) ~= "string" then
-		fetchPending = gen
-		finishCycle(gen, nil, keyError or "no key")
-		return
-	end
-	fetchPending = gen
-	-- Watchdog shares the generation guard: firing it delivers the error AND
-	-- supersedes the cycle (fetchPending = nil below, then finishCycle's
-	-- scheduleNext bumps `generation`), so a late fetch callback for this
-	-- generation hits `generation ~= gen` and is dropped — it can never
-	-- finish a second time or open a second poller chain.
-	watchdogTimer = tern.timer(FETCH_TIMEOUT_MS + 5000, function()
-		if fetchPending ~= gen then
-			return -- already delivered (or superseded by refresh); not ours
-		end
-		watchdogTimer = nil
-		finishCycle(gen, nil, "opencode fetch timeout (watchdog)")
-	end)
-	local ok, err = pcall(tern.fetch, QUOTA_API, {
-		headers = {
-			Authorization = "Bearer " .. key,
-			Accept = "application/json",
-		},
-		timeout_ms = FETCH_TIMEOUT_MS,
-	}, function(result: any)
+	omp_auth.readOpencodeKey(function(key, category)
 		if generation ~= gen then
-			return -- superseded while in flight (refresh); that cycle delivers
+			return -- superseded by a refresh; that cycle owns the poll
 		end
-		local okPatch, patch, ferr = pcall(handleResult, result)
-		if not okPatch then
-			patch, ferr = nil, "opencode internal: " .. tostring(patch)
+		keys.setNativeOpencode(key, category)
+		local key2, keyError = keys.resolve("opencode")
+		if type(key2) ~= "string" then
+			fetchPending = gen
+			finishCycle(gen, nil, keyError or "no key")
+			return
 		end
-		finishCycle(gen, patch, ferr)
+		fetchPending = gen
+		-- Watchdog shares the generation guard: firing it delivers the error AND
+		-- supersedes the cycle (fetchPending = nil below, then finishCycle's
+		-- scheduleNext bumps `generation`), so a late fetch callback for this
+		-- generation hits `generation ~= gen` and is dropped — it can never
+		-- finish a second time or open a second poller chain.
+		watchdogTimer = tern.timer(FETCH_TIMEOUT_MS + 5000, function()
+			if fetchPending ~= gen then
+				return -- already delivered (or superseded by refresh); not ours
+			end
+			watchdogTimer = nil
+			finishCycle(gen, nil, "opencode fetch timeout (watchdog)")
+		end)
+		local ok, err = pcall(tern.fetch, QUOTA_API, {
+			headers = {
+				Authorization = "Bearer " .. key2,
+				Accept = "application/json",
+			},
+			timeout_ms = FETCH_TIMEOUT_MS,
+		}, function(result: any)
+			if generation ~= gen then
+				return -- superseded while in flight (refresh); that cycle delivers
+			end
+			local okPatch, patch, ferr = pcall(handleResult, result)
+			if not okPatch then
+				patch, ferr = nil, "opencode internal: " .. tostring(patch)
+			end
+			finishCycle(gen, patch, ferr)
+		end)
+		if not ok then
+			-- fetch never started (malformed args): no cb will fire for it
+			finishCycle(gen, nil, "opencode internal: " .. tostring(err))
+		end
 	end)
-	if not ok then
-		-- fetch never started (malformed args): no cb will fire for it
-		finishCycle(gen, nil, "opencode internal: " .. tostring(err))
-	end
 end
 
 -- Self-re-arming one-shot tern.timer. Each schedule invalidates any pending

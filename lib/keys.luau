@@ -24,6 +24,18 @@
 local OPCODE_GO_QUOTA_API = "https://opencode.ai/zen/go/v1/usage"
 local M = {}
 
+-- Native omp credential cache (opencode only): set asynchronously by
+-- lib/quota_opencode.luau from lib/omp_auth.readOpencodeKey before each
+-- resolve. Presence is tri-state: nil here means "not yet read this cycle"
+-- (fall through to the rungs below exactly as before); a set key is the top
+-- rung; a set nil key with a category means "native read done, no key" and
+-- the category is folded into the final reason only when no rung yields.
+local nativeOpencode: any = { set = false, key = nil, category = nil }
+
+function M.setNativeOpencode(key: string?, category: string?): ()
+	nativeOpencode = { set = true, key = key, category = category }
+end
+
 -- Where the keys file lives: the plugin's own data dir (tern.plugin.data —
 -- the same directory that holds kv.json), so the path is host-independent.
 local function keysFilePath(): (string, boolean)
@@ -186,6 +198,9 @@ function M.resolve(kind: "zai" | "opencode"): (string?, string?)
 	if kind ~= "zai" and kind ~= "opencode" then
 		return nil, nil
 	end
+	if kind == "opencode" and nativeOpencode.set and nativeOpencode.key ~= nil then
+		return nativeOpencode.key, nil
+	end
 	local first, second, failed = pickRungs()
 	local key = (if first ~= nil then trimmed(first[kind]) else nil)
 		or (if second ~= nil then trimmed(second[kind]) else nil)
@@ -202,7 +217,13 @@ function M.resolve(kind: "zai" | "opencode"): (string?, string?)
 	if authKey then
 		return authKey, nil
 	end
-	return nil, if failed then "key read failed" else nil
+	if failed then
+		return nil, "key read failed"
+	end
+	if kind == "opencode" and nativeOpencode.set and nativeOpencode.category ~= nil then
+		return nil, nativeOpencode.category
+	end
+	return nil, nil
 end
 
 -- The currently stored payload, preferring the fresher rung the same way
