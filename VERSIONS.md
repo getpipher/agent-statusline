@@ -13,6 +13,16 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 | Repo root package | 0.1.0 (dead) | `package.json` (`"private"`) | Never published; ignore |
 
 
+**Status 2026-12-22: 0.2.23 RELEASED — signed annotated tag `v0.2.23` (object
+`b999f2c`) on `c3dd5f3`, lockstep bump only, no re-pin: pins stay omp 19.8.9
+/ Tern 1.0.1. Release run 50992624399 passed on the tagged commit (tag guard
+✓, typecheck + 63 tests ✓, Publish ✓); npm `0.2.23` resolved and the tarball
+returned HTTP 200 with `OMP_PIN = "19.8.9"` in `src/pins.ts`. Live install
+verified: `omp plugin install @getpipher/agent-statusline@0.2.23 --force` +
+`omp plugin doctor` 4 ok / 0 errors at v0.2.23. Fresh isolated-tmux omp pane
+stamped `asl 0.2.23` (dim SGR precedes) with zero `pins drift` rows; Tern
+live-proof leg N/A — no Tern re-pin in this release.**
+
 **Status 2026-12-22: 0.2.23 releasing — lockstep bump only, no re-pin: pins
 stay omp 19.8.9 / Tern 1.0.1. Ships the 19.8.9 re-pin (PR #39, merge
 `5ab5ce4`) already audited above; Step 0 `check-pins.sh` PASS against the
