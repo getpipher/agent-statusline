@@ -78,7 +78,6 @@ local function runCase(modPath, env, kind, label)
 	getfenv(omp_auth.readZaiKey).getenv = function() return nil end
 	getfenv(m.start).tern = env.tern
 	getfenv(m.start).os = env.os
-	getfenv(m.start).bridge = bridge
 	local deliveries, lastPart, lastErr = 0, nil, nil
 	m.start(function(part, err)
 		deliveries += 1
