@@ -556,6 +556,38 @@ tern.command({
 	end,
 })
 
+-- Validate-before-persist for the OpenCode Go key (keysStore.persistValidated
+-- owns the decision): a 401/403 probe keeps the previously stored key and
+-- toasts the specific error; "ok"/"unreachable" persist. The merge base is
+-- the fresher stored rung, not kv alone. persist/onBad receive the fetch
+-- callback's fresh cx (tern.fetch passes one, tern.d.luau:3039); the
+-- captured command cx is valid only during the call and must not be used
+-- after the async gap, so the fallback below applies only to the
+-- synchronous oc=="" path, which never leaves the call.
+local function persistValidated(cx: any, zai: string, oc: string, label: string, forcedSuffix: string)
+	local function persist(extra: any, freshCx: any?)
+		local useCx = freshCx or cx
+		local keys = keysStore.stored()
+		for k, v in extra do
+			keys[k] = v
+		end
+		local landed = keysStore.store(keys)
+		local refreshed = bridge.requestRefresh()
+		if landed then
+			useCx:toast("success", if refreshed then label .. forcedSuffix else label)
+		else
+			useCx:toast("error", "Key storage failed — no channel landed")
+		end
+		if not refreshed then
+			useCx:toast("error", "Refresh request failed — no channel landed")
+		end
+	end
+	keysStore.persistValidated(zai, oc, persist, function(freshCx: any?)
+		(freshCx or cx):toast("error", "OpenCode Go key rejected (401) — previous key kept")
+	end)
+end
+
+
 tern.command({
 	id = "set-keys",
 	title = "Set Keys",
@@ -568,27 +600,7 @@ tern.command({
 					cx2:toast("info", "Cancelled — keys unchanged")
 					return
 				end
-				local keys: any = {}
-				local okK, existing = pcall(tern.kv.get, "asl/keys")
-				if okK and type(existing) == "table" then
-					keys = existing
-				end
-				if zai ~= "" then
-					keys.zai = zai
-				end
-				if oc ~= "" then
-					keys.opencode = oc
-				end
-				local landed = keysStore.store(keys)
-				local refreshed = bridge.requestRefresh()
-				if landed then
-					cx2:toast("success", if refreshed then "Keys stored — quota polls forced" else "Keys stored")
-				else
-					cx2:toast("error", "Key storage failed — no channel landed")
-				end
-				if not refreshed then
-					cx2:toast("error", "Refresh request failed — no channel landed")
-				end
+				persistValidated(cx2, zai, oc, "Keys stored", " — quota polls forced")
 			end)
 		end)
 	end,
@@ -608,22 +620,7 @@ tern.command({
 				cx1:toast("info", "Cancelled — key unchanged")
 				return
 			end
-			local keys: any = {}
-			local okK, existing = pcall(tern.kv.get, "asl/keys")
-			if okK and type(existing) == "table" then
-				keys = existing
-			end
-			keys.opencode = key
-			local landed = keysStore.store(keys)
-			local refreshed = bridge.requestRefresh()
-			if landed then
-				cx1:toast("success", if refreshed then "OpenCode Go key stored — quota poll forced" else "OpenCode Go key stored")
-			else
-				cx1:toast("error", "Key storage failed — no channel landed")
-			end
-			if not refreshed then
-				cx1:toast("error", "Refresh request failed — no channel landed")
-			end
+			persistValidated(cx1, "", key, "OpenCode Go key stored", " — quota poll forced")
 		end)
 	end,
 })

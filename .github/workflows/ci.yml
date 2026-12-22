@@ -54,3 +54,4 @@ jobs:
           luau test/money-poll.test.luau
           luau test/money-view.test.luau
           luau test/quota-keys.test.luau
+          luau test/quota-keys-robustness.test.luau
