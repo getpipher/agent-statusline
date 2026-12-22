@@ -13,7 +13,21 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 | Repo root package | 0.1.0 (dead) | `package.json` (`"private"`) | Never published; ignore |
 
 
-**Status 2026-12-22: 0.2.22 PREPARED (version bump only, tagging pending) — previous release: 0.2.21 RELEASED — signed annotated tag `v0.2.21` on
+**Status 2026-12-22: omp re-pinned to 19.8.9 on a re-pin branch after the §4
+drift audit (re-pin only, zero code changes; verdict COMPATIBLE — see §3).
+Span audited release-by-release: 19.8.7 (per-package changelogs), 19.8.8,
+19.8.9 (GitHub release bodies). All asl-used surfaces unchanged:
+`setWidget`/`belowEditor` (binary census 7 (belowEditor) / 19 (setWidget) on 19.8.9), `session_start`/
+`session_switch` emission, `getSessionName`/`getCwd` on sessionManager,
+`ui.setWidget` factory shape, and the theme facade (`fg` + `sessionAccentInputs`
+/ `dark` fallback). No `ExtensionContext`/`ExtensionAPI` changes, no
+`onEntryAppended` changes. Tern unchanged at 1.0.1 (`5803524`). asl stays
+0.2.22 RELEASED — this re-pin does not change that state: no new tag, no
+publish. Installed panes still run the 0.2.22 renderer pinned to omp 19.8.6,
+so they will surface the drift row until a future release + `omp plugin
+install` + full omp restart.**
+
+**Status 2026-12-22: 0.2.22 RELEASED — signed annotated tag `v0.2.22` on `6f6bde4`, no re-pin: pins stay omp 19.8.6 / Tern 1.0.1 at release time. Previous release: 0.2.21 RELEASED — signed annotated tag `v0.2.21` on
 `8be5dcd`, no re-pin: pins stay omp 19.8.6 / Tern 1.0.1. Includes the native
 omp credential bridge (PR #37, merge `9cb9b01`): opencode-go and zai keys
 now read from `~/.omp/agent/agent.db` as the top ladder rung. Release run
@@ -223,7 +237,7 @@ Machine-readable pins (consumed by `scripts/check-pins.sh` — exactly one
 `omp_pin=` / `tern_pin=` line each; keep in sync with the table above):
 
 ```text
-omp_pin=19.8.6
+omp_pin=19.8.9
 tern_pin=1.0.1
 ```
 
@@ -266,6 +280,7 @@ tern plugin types diff   # or regenerate and `git diff tern.d.luau`
 | Tern 0.9.61 → 1.0.0 (2026-12-21) | Compatible; no change. `tern --version` → 1.0.0 (`02e75c1`); regenerated `tern.d.luau` **byte-identical** to committed 0.9.61 defs (sha256 `1348d366…`, 156,617 bytes) — zero additions/removals, all used APIs present unchanged. | Re-pin only; `tern.d.luau` regenerated (no content change); `TERN_PIN`/`tern_pin=` → 1.0.0; render goldens moved to 1.0.0. No lockstep bump — asl stays 0.2.16, no tag/publish. |
 | Tern 1.0.0 → 1.0.1 (2026-12-21) | Compatible; re-pin + regenerated defs. `tern --version` → 1.0.1 (`5803524`); regenerated `tern.d.luau` 158,563 bytes (sha256 `7fc8a395…`, 3,268 lines) vs committed 1.0.0 defs 156,617 bytes (`1348d366…`, 3,236 lines): diff 46 additions / 14 deletions, 13 comment-only; one code change `CanvasAction.value: string?` → `(string | number)?`, new optional `WidgetCardSlider` type. Whole `declare tern` block byte-identical; all 23 used tern.* paths unchanged. | Re-pin only; `TERN_PIN`/`tern_pin=` → 1.0.1; render goldens moved to 1.0.1. No lockstep bump — asl stays 0.2.17, no tag/publish. |
 | omp 19.8.4 → 19.8.6 (2026-12-20) | Compatible; zero code changes, span audited release-by-release (19.8.5 per-package changelogs and 19.8.6 GitHub release body fetched; no GitHub Release for 19.8.5 — tag-only, so its changelog is the per-package `## [19.8.5]` sections). Binary census vs on-disk 19.8.4 identical for all asl-used points (setWidget 17/`belowEditor` 7, session_start/session_switch + `reason: "new"` 10/9/2, getSessionName 41, onEntryAppended 5, Unknown theme color/background throws 6, widgets.clear 2, omp-plugins.lock.json 5, TERM_PROGRAM_VERSION 8, `38;2` 22); only `fg:` differs by one raw `strings` hit (41→40) — the delta is a binary-minifier artifact: the `fg: 0` cell in the 19.8.4 default-attrs object is present in 19.8.6 at a different offset, and all `fg(token, text)` call sites match. Live headless A/B probe (`-e` probe extension, isolated `--profile`, default `titanium` theme — no dark-catppuccin theme installed in the probe profile, so the 19.8.2→19.8.4 `#cdd6f4` literal is not re-verified here) on 19.8.4 and 19.8.6 identical except one delta: `symbols.activityFrames` (spinner glyph set) — 19.8.4 `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` vs 19.8.6 `⠙⠸⢰⣠⣄⡆⠇⠋` (the 19.8.6 changelog's three-dot snake spinner); all other `symbols` keys (preset/box/sharp/spinnerFrames/ellipsis) identical, and asl never reads `theme.symbols` (own glyphs in `render.ts`; grep confirms only comments reference it) — facade keys `[name,dark,depth,italics,symbols,json]`, `dark=true`, `depth=truecolor`, `italics=true`, fg("text")=`\x1b[39mX\x1b[39m` (uncolorized default theme), fg("accent")=`\x1b[38;2;0;180;255m`, unknown-token throws, bg() throws on all probed tokens, sessionManager Object.keys=[onEntryAppended], getSessionName/getCwd prototype-only. Neither 19.8.5 nor 19.8.6 has a Breaking section; entries are provider/telemetry/live-call/Tern-UI only — none touch widgets, theme facade, session events, extension entry, or session JSONL. Widget lifetime (/new, /resume survival) untested — carried open. | Re-pin only: `OMP_PIN`/`omp_pin=` → 19.8.6 (2026-12-20). No executable-code change. |
+| omp 19.8.6 → 19.8.9 (2026-12-22) | Compatible; zero code changes, span audited release-by-release (19.8.7 per-package changelogs and 19.8.8 / 19.8.9 GitHub release bodies fetched). No `setWidget`/`belowEditor`, `session_start`/`session_switch`, `getSessionName`/`getCwd`, `ExtensionContext`/`ExtensionAPI`, or `onEntryAppended` changes in any of the three releases. Binary census on the live 19.8.9 binary identical for all asl-used points (belowEditor 7, session_start/session_switch 19, setWidget 19, getCwd 199, onEntryAppended 5, sessionAccentInputs present). Live proof in a fresh omp 19.8.9 instance (isolated tmux socket): versions row `omp 19.8.9 · asl 0.2.22` and drift row `⚠ pins drift: omp 19.8.9 ≠ 19.8.6` rendered pre-re-pin (expected), zai/quota rows live. | Re-pin only; `OMP_PIN` / `omp_pin=` moved to 19.8.9, renderer tests updated to the new at-pin stamp (deliberate-drift fixtures keep stale stamps). |
 
 ## 4. Future-update procedure
 
