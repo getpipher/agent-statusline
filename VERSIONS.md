@@ -12,9 +12,19 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 | Tern plugin (`asl` in Tern panel) | **0.2.19** | `plugin.toml:4` + `host.luau:145` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
 | Repo root package | 0.1.0 (dead) | `package.json` (`"private"`) | Never published; ignore |
 
-**Status 2026-12-22: 0.2.19 prepared — not yet tagged or published. Includes
-the money ledger rollover fix (PR #34, merge `dd588c7`); pins unchanged at
-omp 19.8.6 / Tern 1.0.1.**
+**Status 2026-12-22: 0.2.19 RELEASED — signed annotated tag `v0.2.19` on
+`9602851` (2026-12-22 +0700), no re-pin: pins stay omp 19.8.6 / Tern 1.0.1.
+Includes the money ledger rollover fix (PR #34, merge `dd588c77`). Release run
+50936964676 and main CI run 50936964085 passed on the tagged commit. GitHub
+Release and npm `latest` both show 0.2.19; the exact npm tarball returned HTTP
+200. `omp plugin install @getpipher/agent-statusline@0.2.19 --force` replaced
+the preview symlink with a real 0.2.19 directory, and `omp plugin doctor`
+passed. Tern 1.0.1 links the exact signed-tag archive and reports ASL 0.2.19
+ready. In a fresh omp instance on an isolated tmux socket, the footer showed
+`omp 19.8.8 · asl 0.2.19` (runtime omp was already ahead of its pin); the money
+windows matched the post-activation snapshot and the z.ai poll succeeded
+without a manual refresh. Use `/restart` to load the new renderer in existing
+omp sessions.**
 
 **Status 2026-12-21: Tern 1.0.0 → 1.0.1 re-pin only — no lockstep bump, no tag/publish. asl stays 0.2.17. `TERN_PIN` / `tern_pin=` moved to 1.0.1 (`5803524`); `tern plugin types` regen 158,563 bytes (sha256 `7fc8a395…`, 3,268 lines) vs committed 1.0.0 defs 156,617 bytes (`1348d366…`): diff 46 additions / 14 deletions, 13 comment-only, one code change `CanvasAction.value: string?` → `(string | number)?`, new optional `WidgetCardSlider` type; verdict COMPATIBLE (declare tern block byte-identical, all 23 used tern.* paths unchanged). OMP pin unchanged (19.8.6).**
 **Status 2026-12-22: 0.2.18 RELEASED — annotated tag `v0.2.18` on `033c3a6`
