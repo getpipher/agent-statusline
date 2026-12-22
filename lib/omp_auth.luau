@@ -1,13 +1,14 @@
 --!strict
--- Native omp credential bridge (host half only): read the OpenCode Go key
--- stored by `omp /login` from ~/.omp/agent/agent.db (SQLite
--- auth_credentials) as the top rung of the opencode key ladder. The plugin's
--- own keys file is written by Set Keys and can go stale; the native row is
--- the credential omp itself uses, so a fresh /login must win over it.
--- Plaintext rows only: salt IS NULL means the JSON `data` member holds the
--- key verbatim; salted (encrypted) rows are unusable here — reported only as
--- the category "sealed". The key lives only in VM memory and the outgoing
--- Authorization header; stdout/stderr details never reach kv or logs.
+-- Native omp credential bridge (host half only): read the key stored by
+-- `omp /login` from ~/.omp/agent/agent.db (SQLite auth_credentials) as
+-- the top rung of the key ladder for the providers omp natively holds
+-- (opencode-go, zai). The plugin's own keys file is written by Set Keys
+-- and can go stale; the native row is the credential omp itself uses, so a
+-- fresh /login must win over it. Plaintext rows only: salt IS NULL means
+-- the JSON `data` member holds the key verbatim; salted (encrypted) rows
+-- are unusable here — reported only as the category "sealed". The key
+-- lives only in VM memory and the outgoing Authorization header;
+-- stdout/stderr details never reach kv or logs.
 local M = {}
 
 local SQLITE3 = "/usr/bin/sqlite3"
@@ -74,7 +75,7 @@ end
 
 -- Async: tern.process.run delivers exactly once via cb. A spawn raise calls
 -- onDone(nil, "spawn failed") inline. Never copies stderr anywhere.
-function M.readOpencodeKey(onDone: (key: string?, category: string?) -> ()): ()
+local function readKey(provider: string, onDone: (key: string?, category: string?) -> ()): ()
 	local db = dbPath()
 	if db == "" then
 		onDone(nil, "native read failed")
@@ -85,8 +86,8 @@ function M.readOpencodeKey(onDone: (key: string?, category: string?) -> ()): ()
 		"-readonly",
 		"-batch",
 		db,
-		"SELECT data FROM auth_credentials WHERE provider='opencode-go' AND credential_type='api_key' AND disabled_cause IS NULL AND salt IS NULL ORDER BY id DESC LIMIT 1;",
-		"SELECT 1 FROM auth_credentials WHERE provider='opencode-go' AND credential_type='api_key' AND disabled_cause IS NULL AND salt IS NOT NULL LIMIT 1;",
+		"SELECT data FROM auth_credentials WHERE provider='" .. provider .. "' AND credential_type='api_key' AND disabled_cause IS NULL AND salt IS NULL ORDER BY id DESC LIMIT 1;",
+		"SELECT 1 FROM auth_credentials WHERE provider='" .. provider .. "' AND credential_type='api_key' AND disabled_cause IS NULL AND salt IS NOT NULL LIMIT 1;",
 	}, { timeout_ms = TIMEOUT_MS }, function(result: any)
 		if result.timed_out then
 			onDone(nil, "busy timeout")
@@ -102,6 +103,14 @@ function M.readOpencodeKey(onDone: (key: string?, category: string?) -> ()): ()
 	if not ok then
 		onDone(nil, "spawn failed")
 	end
+end
+
+function M.readOpencodeKey(onDone: (key: string?, category: string?) -> ()): ()
+	readKey("opencode-go", onDone)
+end
+
+function M.readZaiKey(onDone: (key: string?, category: string?) -> ()): ()
+	readKey("zai", onDone)
 end
 
 return M

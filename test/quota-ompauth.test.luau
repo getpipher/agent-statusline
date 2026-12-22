@@ -114,4 +114,13 @@ setEnv({ status = 0, stdout = "", stderr = "", timed_out = false })
 raiseSpawn = true
 expect("spawn raise", nil, "spawn failed")
 
+-- readZaiKey selects provider='zai' and returns the trimmed key.
+setEnv({ status = 0, stdout = '{"key":"  fixture-key  "}\n', stderr = "", timed_out = false })
+omp_auth.readZaiKey(function(key, category)
+	assert(key == "fixture-key" and category == nil,
+		"zai read: expected fixture-key/nil, got " .. tostring(key) .. "/" .. tostring(category))
+	assert(captured.argv[5]:find("provider='zai'", 1, true) ~= nil,
+		"zai query must filter provider='zai'")
+end)
+
 print("quota omp auth tests passed")

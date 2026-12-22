@@ -30,10 +30,18 @@ local M = {}
 -- (fall through to the rungs below exactly as before); a set key is the top
 -- rung; a set nil key with a category means "native read done, no key" and
 -- the category is folded into the final reason only when no rung yields.
-local nativeOpencode: any = { set = false, key = nil, category = nil }
+local nativeKeys: any = { zai = { set = false, key = nil, category = nil }, opencode = { set = false, key = nil, category = nil } }
+
+local function setNative(kind: string, key: string?, category: string?): ()
+	nativeKeys[kind] = { set = true, key = key, category = category }
+end
 
 function M.setNativeOpencode(key: string?, category: string?): ()
-	nativeOpencode = { set = true, key = key, category = category }
+	setNative("opencode", key, category)
+end
+
+function M.setNativeZai(key: string?, category: string?): ()
+	setNative("zai", key, category)
 end
 
 -- Where the keys file lives: the plugin's own data dir (tern.plugin.data —
@@ -198,8 +206,8 @@ function M.resolve(kind: "zai" | "opencode"): (string?, string?)
 	if kind ~= "zai" and kind ~= "opencode" then
 		return nil, nil
 	end
-	if kind == "opencode" and nativeOpencode.set and nativeOpencode.key ~= nil then
-		return nativeOpencode.key, nil
+	if nativeKeys[kind].set and nativeKeys[kind].key ~= nil then
+		return nativeKeys[kind].key, nil
 	end
 	local first, second, failed = pickRungs()
 	local key = (if first ~= nil then trimmed(first[kind]) else nil)
@@ -220,8 +228,8 @@ function M.resolve(kind: "zai" | "opencode"): (string?, string?)
 	if failed then
 		return nil, "key read failed"
 	end
-	if kind == "opencode" and nativeOpencode.set and nativeOpencode.category ~= nil then
-		return nil, nativeOpencode.category
+	if nativeKeys[kind].set and nativeKeys[kind].category ~= nil then
+		return nil, nativeKeys[kind].category
 	end
 	return nil, nil
 end
