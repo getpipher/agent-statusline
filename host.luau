@@ -11,6 +11,7 @@ local opencode = require("./lib/quota_opencode")
 local codex = require("./lib/quota_codex")
 local deen = require("./lib/deen")
 local money = require("./lib/money")
+local moneyView = require("./lib/money_view")
 local format = require("./lib/format")
 local windows = require("./lib/windows")
 local bridge = require("./lib/bridge")
@@ -33,7 +34,9 @@ local function publish()
 	local minutes = config.escalateMinutes
 	snapshot.config = if type(minutes) == "number" and minutes == minutes and minutes ~= math.huge and minutes ~= -math.huge and minutes > 0
 		then { escalateMinutes = minutes } else nil
-	pcall(tern.kv.set, "asl/snapshot", snapshot)
+	if not pcall(tern.kv.set, "asl/snapshot", snapshot) then
+		tern.log.warn("could not publish statusline snapshot")
+	end
 end
 
 local function mergeProvider(name: string, patch: any, err: string?)
@@ -47,11 +50,14 @@ local function mergeProvider(name: string, patch: any, err: string?)
 	publish()
 end
 
--- Reload/restart bridge (issue #1): the money scanner's first pass takes
--- minutes on large session trees; carry the persisted aggregate forward so
--- money pills/cards survive the gap. Age-guarded — stale totals are dropped
--- rather than shown as truth. The first completed pass overwrites the seed.
-local MONEY_SEED_MAX_AGE_MS = 6 * 60 * 60 * 1000
+-- Remove only the generated cache and telemetry used by the old in-VM walk.
+-- A KV failure must not prevent quota or money polling from starting.
+if not pcall(tern.kv.set, "asl/scan", nil) then
+	tern.log.warn("could not remove obsolete money scan cache")
+end
+if not pcall(tern.kv.set, "asl/pass", nil) then
+	tern.log.warn("could not remove obsolete money pass telemetry")
+end
 
 local function seedMoney(): any
 	local ok, prev = pcall(tern.kv.get, "asl/snapshot")
@@ -59,15 +65,15 @@ local function seedMoney(): any
 		return nil
 	end
 	local m = prev.money
+	local err = if type(prev.errors) == "table" then prev.errors.money else nil
+	if moneyView.state(m, err, epochMs()) == nil then
+		return nil
+	end
 	for _, key in { "repo", "day", "d7", "d30" } do
 		local w = m[key]
-		if w ~= nil and (type(w) ~= "table" or type(w.usd) ~= "number") then
+		if type(w) ~= "table" or type(w.usd) ~= "number" or type(w.tokens) ~= "number" then
 			return nil -- malformed persisted shape; don't trust it
 		end
-	end
-	local updated = prev.updatedMs
-	if type(updated) ~= "number" or epochMs() - updated > MONEY_SEED_MAX_AGE_MS then
-		return nil
 	end
 	return m
 end
@@ -75,7 +81,7 @@ end
 snapshot = {
 	seq = 0,
 	updatedMs = epochMs(),
-	money = seedMoney(), -- last-good bridge; the first scan pass overwrites it
+	money = seedMoney(), -- bridge a recent completed scan across reload
 	zai = nil,
 	opencode = nil,
 	deen = nil,
@@ -117,11 +123,21 @@ local function pollRefreshRequest()
 		money.refresh()
 	end
 end
+local refreshTimer: any
 local function refreshLoop()
+	if refreshTimer == nil then
+		return
+	end
 	pcall(pollRefreshRequest)
-	tern.timer(10000, refreshLoop)
+	refreshTimer = tern.timer(10000, refreshLoop)
 end
-refreshLoop()
+pcall(pollRefreshRequest)
+refreshTimer = tern.timer(10000, refreshLoop)
+tern.on("unload", function(_cx)
+	refreshTimer:cancel()
+	refreshTimer = nil
+	money.stop()
+end)
 
 -- ── panel block (plugin.agent-statusline.panel) ─────────────────────────
 -- Freshness = at render (open/focus): view reads tern.kv fresh every call.
@@ -184,20 +200,27 @@ local function panelPrayers(snap: any, now: number): any
 	return ui.card({ ui.span("Prayers", "strong") }, { ui.kv(items) })
 end
 
-local function panelMoney(snap: any): any
+local function panelMoney(snap: any, now: number): any
 	local m = snap.money
-	if type(m) ~= "table" then
-		return nil
+	local err = if type(snap.errors) == "table" then snap.errors.money else nil
+	local current, reason = moneyView.state(m, err, now)
+	if current == nil then
+		if reason == nil then
+			return nil
+		end
+		return ui.card({ ui.span("Money", "strong") }, { ui.text({ ui.span(reason, "muted") }) })
 	end
 	local items: { any } = {}
 	local spec: { any } = {
 		{ lbl = "REPO", w = m.repo },
-		{ lbl = "DAY", w = m.day },
-		{ lbl = "7DAY", w = m.d7 },
-		{ lbl = "30DAY", w = m.d30 },
+		{ lbl = "DAY", w = m.day, expired = not current.day },
+		{ lbl = "7DAY", w = m.d7, expired = not current.rolling },
+		{ lbl = "30DAY", w = m.d30, expired = not current.rolling },
 	}
 	for _, r in spec do
-		if type(r.w) == "table" and type(r.w.usd) == "number" then
+		if r.expired then
+			items[#items + 1] = { { ui.span(r.lbl, "") }, { ui.span("updating", "muted") } }
+		elseif type(r.w) == "table" and type(r.w.usd) == "number" then
 			local value: { any } = { ui.span("$" .. format.formatMoney(r.w.usd), "success") }
 			if type(r.w.tokens) == "number" then
 				value[#value + 1] = ui.span(" (" .. format.fmtTokens(r.w.tokens) .. ")", "dim")
@@ -205,7 +228,7 @@ local function panelMoney(snap: any): any
 			items[#items + 1] = { { ui.span(r.lbl, "") }, value }
 		end
 	end
-	if type(m.sub) == "number" then
+	if current.rolling and type(m.sub) == "number" then
 		items[#items + 1] = { { ui.span("sub", "muted") }, { ui.span("$" .. format.formatMoney(m.sub), "muted") } }
 	end
 	if type(m.entries) == "number" then
@@ -293,7 +316,7 @@ local panelDef = {
 		if prayers then
 			parts[#parts + 1] = prayers
 		end
-		local moneyCard = panelMoney(snap)
+		local moneyCard = panelMoney(snap, now)
 		if moneyCard then
 			parts[#parts + 1] = moneyCard
 		end

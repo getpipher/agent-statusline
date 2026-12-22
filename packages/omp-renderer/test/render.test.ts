@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSnapshot, snapshotPath, configPath, createSnapshotReader, parseRotateConfig } from "../src/read.ts";
-import { renderRows, moneyLine, heat, paceFromOverSec, rotateOn, resetRotationState, providerFresh, type SlTheme } from "../src/render.ts";
+import { renderRows, heat, paceFromOverSec, rotateOn, resetRotationState, providerFresh, type SlTheme } from "../src/render.ts";
 import { currentRepoName } from "../src/index.ts";
 import { getSessionAccentHex, nameToHash } from "../src/accent.ts";
 import type { AslSnapshot } from "../src/read.ts";
@@ -435,10 +435,9 @@ const EXPECTED_SCOPED = ` ${dim("󰄬")} ${[
   `${dim("30DAY")} ${ok("$492.88")} ${dim("(11.3B)")}`,
 ].join(sep)}`;
 
-test("renderRows/moneyLine: matching repo renders that bucket's $/tokens", () => {
+test("renderRows: matching repo renders that bucket's $/tokens", () => {
   const scoped = { ...snap, money: scopedMoney };
   assert.equal(renderRows(scoped, { theme, now: NOW, repo: "agent-statusline" })[2], EXPECTED_SCOPED);
-  assert.equal(moneyLine(theme, scopedMoney, sep, null, "agent-statusline"), EXPECTED_SCOPED);
 });
 
 test("renderRows: unknown/missing repo falls back to the global REPO window", () => {
@@ -449,6 +448,73 @@ test("renderRows: unknown/missing repo falls back to the global REPO window", ()
   // A bucket with a non-finite usd is not a valid window → global wins.
   const invalid = { ...scoped, money: { ...scopedMoney, byRepo: { "agent-statusline": { usd: Number.NaN } } } };
   assert.equal(renderRows(invalid, { theme, now: NOW, repo: "agent-statusline" })[2], EXPECTED_FULL[2]);
+});
+
+function moneyRows(asOfMs: unknown, dayEndsMs: unknown, updatedMs: number): (now: number) => string | undefined {
+  const snapshot = parseSnapshot(JSON.stringify({
+    "asl/snapshot": {
+      seq: 42,
+      updatedMs,
+      money: {
+        asOfMs, dayEndsMs,
+        byRepo: { "current-repo": { usd: 6.79, tokens: 63_800_000 } },
+        repo: { usd: 15 },
+        day: { usd: 0, tokens: 912_500_000 },
+        d7: { usd: 0, tokens: 0 },
+        d30: { usd: 15 },
+      },
+    },
+  }));
+  assert.ok(snapshot);
+  return (now) => renderRows(snapshot, { theme: { fg: (_, s) => s }, now, repo: "current-repo" })[1];
+}
+
+const LOCAL_MIDNIGHT = Date.parse("2026-12-22T00:00:00+05:30");
+const FOLLOWING_HOUR = Date.parse("2026-12-21T19:00:00Z");
+const NEXT_LOCAL_MIDNIGHT = LOCAL_MIDNIGHT + 86_400_000;
+const MONEY_CURRENT = " 󰄬 REPO $6.79 (63.8M) · DAY $0.00 (912.5M) · 7DAY $0.00 (0) · 30DAY $15.00";
+
+test("money: last night's 912.5M cannot render as today's total despite a fresh global publish", () => {
+  const prior = Date.parse("2026-12-21T19:21:00+05:30");
+  assert.equal(moneyRows(prior, LOCAL_MIDNIGHT, LOCAL_MIDNIGHT)(LOCAL_MIDNIGHT), " 󰄬 money stale 279m");
+});
+
+test("money: fractional-hour midnight expires only DAY, at the exact millisecond", () => {
+  const rowAt = moneyRows(LOCAL_MIDNIGHT - 10, LOCAL_MIDNIGHT, LOCAL_MIDNIGHT - 10);
+  assert.equal(rowAt(LOCAL_MIDNIGHT - 1), MONEY_CURRENT);
+  assert.equal(rowAt(LOCAL_MIDNIGHT),
+    " 󰄬 REPO $6.79 (63.8M) · DAY updating · 7DAY $0.00 (0) · 30DAY $15.00");
+});
+
+test("money: UTC-hour change expires only 7DAY/30DAY, at the exact millisecond", () => {
+  const rowAt = moneyRows(FOLLOWING_HOUR - 1, NEXT_LOCAL_MIDNIGHT, FOLLOWING_HOUR - 1);
+  assert.equal(rowAt(FOLLOWING_HOUR - 1), MONEY_CURRENT);
+  assert.equal(rowAt(FOLLOWING_HOUR),
+    " 󰄬 REPO $6.79 (63.8M) · DAY $0.00 (912.5M) · 7DAY updating · 30DAY updating");
+});
+
+test("money: exact 15m limit is usable, then even same-hour windows become stale", () => {
+  const asOf = FOLLOWING_HOUR + 1;
+  const rowAt = moneyRows(asOf, NEXT_LOCAL_MIDNIGHT, asOf + 900_000);
+  assert.equal(rowAt(asOf + 900_000), MONEY_CURRENT);
+  assert.equal(rowAt(asOf + 900_001), " 󰄬 money stale 15m");
+});
+
+test("money: legacy, malformed, impossible, and future scan stamps do not render as current", () => {
+  const now = LOCAL_MIDNIGHT;
+  assert.equal(moneyRows(undefined, undefined, now)(now), " 󰄬 money updating");
+  assert.equal(moneyRows(String(now), NEXT_LOCAL_MIDNIGHT, now)(now), " 󰄬 money updating");
+  assert.equal(moneyRows(now, now, now)(now), " 󰄬 money updating");
+  assert.equal(moneyRows(now + 1, NEXT_LOCAL_MIDNIGHT, now)(now), " 󰄬 money updating");
+});
+
+test("money: a recorded scan error renders even before any ledger arrives", () => {
+  const theme: SlTheme = { fg: (_, s) => s };
+  const env = { theme, now: NOW };
+  const empty = { seq: 1, updatedMs: NOW };
+  assert.equal(renderRows(empty, env).length, 1);
+  assert.equal(renderRows({ ...empty, errors: { money: "scan failed" } }, env)[1], " 󰄬 money scan failed");
+  assert.equal(renderRows({ ...empty, money: snap.money, errors: { money: "scan failed" } }, env)[1], " 󰄬 money scan failed");
 });
 
 test("renderRows: no repo passed preserves today's exact full output", () => {

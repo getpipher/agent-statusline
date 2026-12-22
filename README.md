@@ -26,11 +26,16 @@ tern plugin install github.com/getpipher/agent-statusline
 
 Data is read-only side effects of your own machine and accounts:
 
-- **Money** — scanned from omp session JSONL (`~/.omp/agent/sessions`). The
-  first pass after a Tern daemon restart runs chunked in the background and
-  can take several minutes on large session trees; last-known totals seed
-  the fresh snapshot across the gap (age-guarded at 6 h). Quota and deen
-  land within seconds.
+- **Money** — needs Node.js 24 on Tern's PATH. A separate local process
+  scans omp session JSONL (`~/.omp/agent/sessions`) and shares only the
+  finished totals, not session records. Large trees can take several
+  minutes to scan without holding up quota or prayer-time polls.
+  `DAY` starts at local midnight. `7DAY` and `30DAY` start 168 and 720
+  hours before the start of the current UTC hour, respectively.
+  At midnight or an hour boundary, affected windows show `updating`
+  instead of the previous period's total; `REPO` and any still-current
+  windows can keep showing. A scan older than 15 minutes shows
+  `stale Nm` instead of totals, and a failed scan shows a reason.
 - **Quota windows** — z.ai and OpenCode Go usage APIs and Codex subscription
   usage through the local CLI, polled on a 3 min default cadence.
 - **Deen** — prayer times + Hijri date from Aladhan for your city,
@@ -38,8 +43,10 @@ Data is read-only side effects of your own machine and accounts:
 
 ## API keys
 
-z.ai and OpenCode Go quota rows render only with a resolvable key — missing keys
-shorten the row, they never render placeholders.
+If z.ai or OpenCode Go has no usable key, its enabled quota slot shows
+`no key` instead of usage figures. If a lookup failed and no fallback
+provided a key, it shows `key read failed` instead. A Tern host memory
+error during lookup does not invalidate a stored key or require setting it again.
 
 1. **Palette:** `Set Keys` (both providers) or `Set OpenCode Go Key` (one prompt,
    no z.ai needed). Keys are written to tern.kv `asl/keys` **and** a verified
@@ -73,7 +80,7 @@ Codex data older than six minutes is hidden, even when Tern is not running.
 | Command | Keys | Action |
 | --- | --- | --- |
 | Status Panel | `ctrl+shift+s` | Open the panel block over the focused pane |
-| Refresh | — | Force quota/deen polls on the next host tick |
+| Refresh | — | Request fresh money, quota and prayer-time data |
 | Set Keys / Set OpenCode Go Key | — | Store quota keys (one or both prompts; keys file verified before success) |
 | Config | — | Set config values (city, country, method, escalateMinutes, zaiPollMs, opencodePollMs) |
 | Rotate Subs | — | Choose which providers (zai, GO, codex) join the 5s quota rotation (on/off per provider, default all on) |
@@ -82,7 +89,7 @@ Codex data older than six minutes is hidden, even when Tern is not running.
 ## The omp renderer
 
 `packages/omp-renderer` (npm `@getpipher/agent-statusline`) is an omp
-extension with zero data logic: it reads this plugin's snapshot file
+extension that reads this plugin's snapshot file
 (`<state>/plugin-data/agent-statusline/kv.json`) and renders the classic
 status block below the omp composer. Install it in omp with:
 
@@ -90,9 +97,10 @@ status block below the omp composer. Install it in omp with:
 omp plugin install @getpipher/agent-statusline
 ```
 
-It needs Tern to have produced a snapshot at least once; outside a running
-Tern it renders the last snapshot with a `· stale Xm` chip (nothing at all
-before the first snapshot).
+It needs Tern to have produced a snapshot at least once. Afterward, the
+info row's `· stale Xm` chip reports the age of the shared snapshot.
+Money uses its own scan timestamp and window cutoffs, even if Tern is not
+running or other rows have just been refreshed.
 
 ## License
 

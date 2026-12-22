@@ -1,0 +1,221 @@
+// Internal worker for lib/money.luau. Only the complete aggregate crosses into Tern's VM.
+import { constants } from 'node:fs';
+import { open, opendir, stat } from 'node:fs/promises';
+import { isAbsolute, join, resolve } from 'node:path';
+
+const HOUR_MS = 3_600_000;
+const MAX_STDOUT_BYTES = 1024 * 1024; // Protocol limit, including the trailing newline.
+const BATCH_ROWS = 4096;
+const TOKEN_PARTS = ['input', 'output', 'cacheRead', 'cacheWrite'];
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const isoStamp = /^(\d{4})-(\d\d)-(\d\d)(?:[Tt ](\d\d):(\d\d)(?::(\d\d))?(?:\.(\d+))?(?:[Zz]|([+-])(\d\d):?(\d\d?))?)?$/;
+
+class ScanError extends Error {}
+
+function timestamp(value) {
+  if (typeof value !== 'string') return null;
+  const match = isoStamp.exec(value);
+  if (!match) return null;
+  const [, year, month, day, hh, mm, ss = '0', fraction = '', sign, zoneHours, zoneMinutes] = match;
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hh > 23 || mm > 59 || ss > 60) return null;
+  // The legacy ISO subset treats date-only as UTC and an unzoned date-time as local.
+  const ms = Number(fraction.slice(0, 3).padEnd(3, '0'));
+  const date = new Date(0);
+  if (hh !== undefined && !/[Zz]$/.test(value) && sign === undefined) {
+    date.setFullYear(+year, month - 1, +day);
+    return date.setHours(+hh, +mm, +ss, ms);
+  }
+  date.setUTCFullYear(+year, month - 1, +day);
+  const offset = sign === undefined ? 0 : (60 * +zoneHours + +zoneMinutes) * (sign === '-' ? -60_000 : 60_000);
+  return date.setUTCHours(+(hh ?? 0), +(mm ?? 0), +ss, ms) - offset;
+}
+
+function tokens(usage) {
+  if (Number.isFinite(usage.totalTokens) && usage.totalTokens > 0) return usage.totalTokens;
+  let total = 0;
+  for (const key of TOKEN_PARTS) {
+    if (Number.isFinite(usage[key])) total += usage[key];
+  }
+  if (!Number.isFinite(total)) throw new ScanError('money totals out of range');
+  return total;
+}
+
+// Buffer only a single unfinished line; a torn tail is handled like any malformed record.
+async function* lines(file) {
+  let pending = [];
+  for await (const chunk of file.createReadStream({ autoClose: false })) {
+    let start = 0;
+    let newline;
+    while ((newline = chunk.indexOf(10, start)) !== -1) {
+      const part = chunk.subarray(start, newline);
+      if (pending.length) {
+        pending.push(part);
+        yield Buffer.concat(pending);
+        pending = [];
+      } else if (part.length) {
+        yield part;
+      }
+      start = newline + 1;
+    }
+    if (start < chunk.length) pending.push(chunk.subarray(start));
+  }
+  if (pending.length) yield pending.length === 1 ? pending[0] : Buffer.concat(pending);
+}
+
+function decode(line) {
+  try {
+    return JSON.parse(utf8.decode(line));
+  } catch (error) {
+    if (error instanceof SyntaxError || error.code === 'ERR_ENCODING_INVALID_ENCODED_DATA') return null;
+    throw error;
+  }
+}
+
+async function scanFile(path, sub, record, repoId) {
+  // Do not follow symlinks or block on a FIFO replacing an entry after discovery.
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!(await file.stat()).isFile()) throw new ScanError('session file changed');
+    let repo = 'unknown';
+    let repoKey;
+    const currentRepoId = () => repoKey ??= repoId(repo);
+    for await (const line of lines(file)) {
+      const entry = decode(line);
+      if (entry?.type === 'session' && typeof entry.cwd === 'string') {
+        let end = entry.cwd.length;
+        while (end > 0 && entry.cwd[end - 1] === '/') end--;
+        if (end > 0) {
+          const name = entry.cwd.slice(entry.cwd.lastIndexOf('/', end - 1) + 1, end);
+          if (name !== repo) {
+            repo = name;
+            repoKey = undefined;
+          }
+        }
+      } else if (entry?.type === 'message' && typeof entry.id === 'string' && entry.message?.role === 'assistant') {
+        const usage = entry.message.usage;
+        const usd = usage?.cost?.total;
+        if (Number.isFinite(usd)) {
+          record(entry, currentRepoId, sub, usd, usage);
+        }
+      }
+    }
+  } finally {
+    await file.close();
+  }
+}
+
+async function scanTree(path, depth, record, repoId) {
+  // Only the established omp layout: repo/main, repo/session/agent, repo/session/agent/advisor.
+  // A small dirent buffer and at most four open directories bound the DFS frontier.
+  for await (const entry of await opendir(path)) {
+    if (entry.isDirectory() && depth < 3) {
+      await scanTree(join(path, entry.name), depth + 1, record, repoId);
+    } else if (depth > 0 && entry.isFile() && entry.name.endsWith('.jsonl')) {
+      await scanFile(join(path, entry.name), depth > 1 ? 1 : 0, record, repoId);
+    }
+  }
+}
+
+function checkedBucket(usd, tokens) {
+  if (!Number.isFinite(usd) || !Number.isFinite(tokens)) throw new ScanError('money totals out of range');
+  return { usd, tokens };
+}
+
+function summarize(db, asOfMs) {
+  const hour = Math.floor(asOfMs / HOUR_MS) * HOUR_MS;
+  const dayEndsMs = new Date(asOfMs).setHours(24, 0, 0, 0);
+  const totals = db.prepare(`
+    SELECT count(*) AS entries, total(usd) AS repoUsd, total(tokens) AS repoTokens,
+      total(usd) FILTER (WHERE stamp BETWEEN :dayStart AND :asOfMs) AS dayUsd,
+      total(tokens) FILTER (WHERE stamp BETWEEN :dayStart AND :asOfMs) AS dayTokens,
+      total(usd) FILTER (WHERE stamp BETWEEN :weekStart AND :asOfMs) AS weekUsd,
+      total(tokens) FILTER (WHERE stamp BETWEEN :weekStart AND :asOfMs) AS weekTokens,
+      total(usd) FILTER (WHERE stamp BETWEEN :monthStart AND :asOfMs) AS monthUsd,
+      total(tokens) FILTER (WHERE stamp BETWEEN :monthStart AND :asOfMs) AS monthTokens,
+      total(usd) FILTER (WHERE stamp BETWEEN :monthStart AND :asOfMs AND sub = 1) AS sub
+    FROM entries
+  `).get({ asOfMs, dayStart: new Date(asOfMs).setHours(0, 0, 0, 0),
+    weekStart: hour - 168 * HOUR_MS, monthStart: hour - 720 * HOUR_MS });
+  if (!Number.isFinite(totals.sub)) throw new ScanError('money totals out of range');
+  const header = JSON.stringify({
+    asOfMs, dayEndsMs, entries: totals.entries,
+    repo: checkedBucket(totals.repoUsd, totals.repoTokens),
+    day: checkedBucket(totals.dayUsd, totals.dayTokens),
+    d7: checkedBucket(totals.weekUsd, totals.weekTokens),
+    d30: checkedBucket(totals.monthUsd, totals.monthTokens),
+    sub: totals.sub,
+  }).slice(0, -1) + ',"byRepo":{';
+  const tail = '}}\n';
+  const chunks = [header];
+  let bytes = Buffer.byteLength(header) + tail.length;
+  const rows = db.prepare(`
+    SELECT repos.label, money.usd, money.tokens FROM (
+      SELECT repo_id, total(usd) AS usd, total(tokens) AS tokens FROM entries GROUP BY repo_id
+    ) AS money JOIN repos USING (repo_id)
+  `);
+  for (const { label, usd, tokens } of rows.iterate()) {
+    if (bytes + label.byteLength / 2 > MAX_STDOUT_BYTES) throw new ScanError('money result too large');
+    const name = Buffer.from(label.buffer, label.byteOffset, label.byteLength).toString('utf16le');
+    const row = (chunks.length === 1 ? '' : ',') + JSON.stringify(name) + ':' + JSON.stringify(checkedBucket(usd, tokens));
+    bytes += Buffer.byteLength(row);
+    if (bytes > MAX_STDOUT_BYTES) throw new ScanError('money result too large');
+    chunks.push(row);
+  }
+  chunks.push(tail);
+  return chunks.join('');
+}
+
+async function scan(root) {
+  if (!(await stat(root)).isDirectory()) throw new ScanError('invalid sessions directory');
+  const { DatabaseSync } = await import('node:sqlite');
+  // An empty SQLite filename opens a private, automatically deleted temporary disk database.
+  // Bound both its page cache and the transaction's write batch; grouping can spill to disk too.
+  const db = new DatabaseSync('');
+  try {
+    db.exec(`
+      PRAGMA cache_size = -8192;
+      PRAGMA temp_store = FILE;
+      CREATE TABLE repos (repo_id INTEGER PRIMARY KEY, label BLOB NOT NULL UNIQUE) STRICT;
+      CREATE TABLE entries (
+        id BLOB PRIMARY KEY, repo_id INTEGER NOT NULL, stamp INTEGER, sub INTEGER NOT NULL,
+        usd REAL NOT NULL, tokens REAL NOT NULL
+      ) WITHOUT ROWID, STRICT;
+      BEGIN;
+    `);
+    const addRepo = db.prepare('INSERT INTO repos (label) VALUES (?) ON CONFLICT (label) DO NOTHING');
+    const getRepoId = db.prepare('SELECT repo_id FROM repos WHERE label = ?');
+    const findEntry = db.prepare('SELECT 1 FROM entries WHERE id = ?');
+    const addEntry = db.prepare('INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?)');
+    function repoId(name) {
+      const label = Buffer.from(name, 'utf16le');
+      const added = addRepo.run(label);
+      return added.changes ? added.lastInsertRowid : getRepoId.get(label).repo_id;
+    }
+    let batch = 0;
+    function record(entry, currentRepoId, sub, usd, usage) {
+      // UTF-16 bytes preserve exact, case-sensitive JS string identity, even embedded NULs.
+      const key = Buffer.from(entry.id, 'utf16le');
+      if (findEntry.get(key)) return;
+      addEntry.run(key, currentRepoId(), timestamp(entry.timestamp), sub, usd, tokens(usage));
+      if (++batch === BATCH_ROWS) {
+        db.exec('COMMIT; BEGIN;');
+        batch = 0;
+      }
+    }
+    await scanTree(root, 0, record, repoId);
+    db.exec('COMMIT;');
+    return summarize(db, Date.now());
+  } finally {
+    db.close();
+  }
+}
+
+try {
+  const [, , root] = process.argv;
+  if (process.argv.length !== 3 || !isAbsolute(root)) throw new ScanError('expected absolute sessions directory');
+  process.stdout.write(await scan(resolve(root)));
+} catch (error) {
+  // Never forward paths, source lines, repo names or SQLite error text to Tern.
+  process.stderr.write(`${error instanceof ScanError ? error.message : 'money scan failed'}\n`);
+  process.exitCode = 1;
+}

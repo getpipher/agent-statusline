@@ -27,6 +27,8 @@ export interface AslMoneyWindow {
 }
 
 export interface AslMoney {
+  asOfMs?: number;
+  dayEndsMs?: number;
   repo?: AslMoneyWindow;
   repoName?: string;
   day?: AslMoneyWindow;
@@ -154,6 +156,8 @@ function money(v: unknown): AslMoney | undefined {
     }
   }
   const out: AslMoney = {
+    asOfMs: num(raw.asOfMs),
+    dayEndsMs: num(raw.dayEndsMs),
     repo: moneyWindow(raw.repo),
     repoName: str(raw.repoName),
     day: moneyWindow(raw.day),
@@ -161,7 +165,7 @@ function money(v: unknown): AslMoney | undefined {
     d30: moneyWindow(raw.d30),
   };
   if (Object.keys(byRepo).length > 0) out.byRepo = byRepo;
-  return out.repo || out.day || out.d7 || out.d30 || out.byRepo ? out : undefined;
+  return out;
 }
 
 export function ternStateBase(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, home: string = homedir()): string {

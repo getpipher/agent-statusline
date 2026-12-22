@@ -2,7 +2,7 @@
 -- Agent Statusline — window half.
 -- ZERO-WORK chrome formatters (4 ms budget): the status bar and the quota
 -- widget are COMPOSED FROM PREBUILT UPVALUES — no tern.kv, no agents:list
--- inside a formatter. A 5 s tern.timer watches tern.kv "asl/snapshot".seq,
+-- inside a formatter. A 5 s tern.timer reads tern.kv "asl/snapshot",
 -- refreshes chrome on every tick, and rotates the status bar one notch per
 -- tick (5 s cadence) through prayer · every money window (REPO pane-scoped
 -- to the focused pane's cwd; DAY/7DAY/30DAY global) · every quota window of
@@ -17,6 +17,7 @@ local windows = require("./lib/windows")
 local codex = require("./lib/quota_codex")
 local keysStore = require("./lib/keys")
 local bridge = require("./lib/bridge")
+local moneyView = require("./lib/money_view")
 
 type AslWindow = { label: string, usagePct: number, elapsedPct: number, paceOverSec: number, resetMs: number, durationMs: number? }
 
@@ -35,6 +36,7 @@ local widgetZaiBar: any? = nil -- { value, text }
 local widgetOpenBar: any? = nil
 local widgetCodexBar: any? = nil
 local widgetDigest: string? = nil
+local visibleMoney: any = nil
 local snapshot: any = nil
 -- Per-provider rotation participation (Rotate Subs palette command, config
 -- keys rotZai/rotOpen/rotCodex; nil/missing = on). Hydrated only in timer
@@ -142,31 +144,6 @@ local function repoMoneySlot(w: any): any?
 	}
 end
 
--- Global money slots only (DAY/7DAY/30DAY) — REPO is added per pane at render time.
-local function otherMoneySlots(m: any): { any }
-	local slots: { any } = tern.json.array({})
-	if type(m) ~= "table" then
-		return slots
-	end
-	local spec: { any } = {
-		{ lbl = "DAY", w = m.day },
-		{ lbl = "7DAY", w = m.d7 },
-		{ lbl = "30DAY", w = m.d30 },
-	}
-	for _, r in spec do
-		if type(r.w) == "table" and type(r.w.usd) == "number" then
-			local tokens = if type(r.w.tokens) == "number" then " " .. format.fmtTokens(r.w.tokens) else ""
-			slots[#slots + 1] = {
-				icon = "stack",
-				text = r.lbl .. " " .. fmtMoney(r.w.usd) .. tokens,
-				tone = "ok",
-				command = EXPAND,
-			}
-		end
-	end
-	return slots
-end
-
 -- REPO widget row for ONE resolved window table (per pane via repoWindowFor).
 local function repoMoneyRow(w: any): any?
 	if type(w) ~= "table" or type(w.usd) ~= "number" then
@@ -180,37 +157,63 @@ local function repoMoneyRow(w: any): any?
 	}
 end
 
--- Global money rows (DAY/7DAY/30DAY + sub) — REPO is added per pane at render time.
-local function otherMoneyRows(money: any): { any }
-	local rows: { any } = tern.json.array({})
-	if type(money) ~= "table" then
-		return rows
+-- Rebuild the global slots and rows together so every chrome surface uses
+-- the same freshness decision. REPO is still resolved per pane at render.
+local function rebuildMoney(m: any, err: any, now: number, digest: { string })
+	local flags, reason = moneyView.state(m, err, now)
+	visibleMoney = if flags then m else nil
+	segMoneyRest = tern.json.array({})
+	widgetMoneyRest = tern.json.array({})
+	local function addReason(label: string, text: string)
+		local summary = label .. " " .. text
+		segMoneyRest[#segMoneyRest + 1] = { icon = "stack", text = summary, tone = "muted", command = EXPAND }
+		widgetMoneyRest[#widgetMoneyRest + 1] = { label = label, text = text, tone = "muted" }
+		digest[#digest + 1] = summary
 	end
-	local spec: { any } = {
-		{ lbl = "DAY", w = money.day },
-		{ lbl = "7DAY", w = money.d7 },
-		{ lbl = "30DAY", w = money.d30 },
-	}
-	for _, r in spec do
-		if type(r.w) == "table" and type(r.w.usd) == "number" then
-			rows[#rows + 1] = {
-				label = r.lbl,
-				text = fmtMoney(r.w.usd)
-					.. (if type(r.w.tokens) == "number" then " (" .. format.fmtTokens(r.w.tokens) .. ")" else ""),
+	if not flags then
+		if reason then
+			addReason("money", reason)
+		end
+		return
+	end
+	for _, r in {
+		{ label = "DAY", w = m.day, current = flags.day },
+		{ label = "7DAY", w = m.d7, current = flags.rolling },
+		{ label = "30DAY", w = m.d30, current = flags.rolling },
+	} do
+		if not r.current then
+			addReason(r.label, "updating")
+		elseif type(r.w) == "table" and type(r.w.usd) == "number" then
+			local usd = fmtMoney(r.w.usd)
+			local tokens = if type(r.w.tokens) == "number" then format.fmtTokens(r.w.tokens) else nil
+			segMoneyRest[#segMoneyRest + 1] = {
+				icon = "stack",
+				text = r.label .. " " .. usd .. (if tokens then " " .. tokens else ""),
+				tone = "ok",
+				command = EXPAND,
+			}
+			widgetMoneyRest[#widgetMoneyRest + 1] = {
+				label = r.label,
+				text = usd .. (if tokens then " (" .. tokens .. ")" else ""),
 				tone = "ok",
 			}
+			if r.label == "DAY" then
+				digest[#digest + 1] = "DAY " .. usd
+			end
 		end
 	end
-	if type(money.sub) == "number" then
-		rows[#rows + 1] = { label = "sub", text = fmtMoney(money.sub), tone = "muted" }
+	if flags.rolling and type(m.sub) == "number" then
+		widgetMoneyRest[#widgetMoneyRest + 1] = { label = "sub", text = fmtMoney(m.sub), tone = "muted" }
 	end
-	return rows
 end
 
--- Money snapshot accessor: `snapshot` itself is nil before the first watcher
--- tick (or if the kv read fails) — chrome formatters must not index it directly.
-local function moneyNow(): any
-	return if snapshot ~= nil then snapshot.money else nil
+local function rebuildMoneyDigest(now: number, err: any)
+	local digest: { string } = {}
+	rebuildMoney(snapshot.money, err, now, digest)
+	if widgetPrayerRow then
+		digest[#digest + 1] = (widgetPrayerRow :: any).text
+	end
+	widgetDigest = if #digest > 0 then table.concat(digest, " · ") else nil
 end
 
 -- REPO window for the focused pane: bucket keyed by basename(pane.cwd).
@@ -321,7 +324,6 @@ local function rebuild()
 		return
 	end
 	local d = snapshot.deen
-	local m = snapshot.money
 
 	segPrayer = nil
 	if type(d) == "table" and type(d.nextPrayer) == "table" then
@@ -354,9 +356,8 @@ local function rebuild()
 	else
 		widgetPrayerRow = nil
 	end
-
-	segMoneyRest = otherMoneySlots(m)
-	widgetMoneyRest = otherMoneyRows(m)
+	local errors = if type(snapshot.errors) == "table" then snapshot.errors else nil
+	rebuildMoneyDigest(now, errors and errors.money)
 
 	-- Disabled providers build EMPTY arrays/nil bar instead of being skipped,
 	-- so statusCandidates and quotaWidgetRows stay gate-free: empty inputs
@@ -367,7 +368,6 @@ local function rebuild()
 	-- 12m`) — never frozen percentages, and never silence: the host bumps
 	-- updatedMs on error publishes too, so no global stale chip can fire.
 	-- A provider with no data and no error contributes nothing (no lie).
-	local errors = if type(snapshot.errors) == "table" then snapshot.errors else nil
 	if enabled("zai") and quotaFresh(snapshot.zai, now) then
 		segZaiSlots = quotaSlots("zai", snapshot.zai)
 		widgetZaiRows = windowRowsFrom("zai", snapshot.zai, now)
@@ -420,15 +420,6 @@ local function rebuild()
 	if #widgetCodexRows > 0 then
 		widgetGroups[#widgetGroups + 1] = { rows = widgetCodexRows, bar = widgetCodexBar }
 	end
-
-	local digest: { string } = {}
-	if type(m) == "table" and type(m.day) == "table" and type(m.day.usd) == "number" then
-		digest[#digest + 1] = "DAY " .. fmtMoney(m.day.usd)
-	end
-	if widgetPrayerRow then
-		digest[#digest + 1] = (widgetPrayerRow :: any).text
-	end
-	widgetDigest = if #digest > 0 then table.concat(digest, " · ") else nil
 end
 
 -- Pure chrome digests shared by Tern's renderers and Debug. They read only
@@ -438,7 +429,7 @@ local function statusCandidates(pane: any?): { any }
 	if segPrayer then
 		candidates[#candidates + 1] = segPrayer
 	end
-	local rs = repoMoneySlot(repoWindowFor(moneyNow(), pane))
+	local rs = repoMoneySlot(repoWindowFor(visibleMoney, pane))
 	if rs then
 		candidates[#candidates + 1] = rs
 	end
@@ -459,7 +450,7 @@ end
 
 local function quotaWidgetRows(pane: any?): { any }
 	local rows: { any } = tern.json.array({})
-	local rr = repoMoneyRow(repoWindowFor(moneyNow(), pane))
+	local rr = repoMoneyRow(repoWindowFor(visibleMoney, pane))
 	if rr then
 		rows[#rows + 1] = rr
 	end
@@ -848,6 +839,10 @@ local function watcher(_cx: any?)
 	if ok and type(s) == "table" then
 		snapshot = s
 		rebuild()
+	elseif snapshot ~= nil then
+		-- Still age the ledger after a failed KV read.
+		local errors = if type(snapshot.errors) == "table" then snapshot.errors else nil
+		rebuildMoneyDigest(epochMs(), errors and errors.money)
 	end
 	-- Rotate one notch per tick and re-render unconditionally: the bar shows
 	-- its next candidate every 5 s even when no snapshot data moved.
@@ -868,8 +863,7 @@ tern.on("agent_state", function(_ev, _cx)
 	tern.chrome.refresh()
 end)
 
--- Reload replaces the VM; timers die with it. Nothing to stop, nothing to
--- save — pollers own no persistent children. Documented no-op by design.
+-- The window owns no children; the host stops the money worker on unload.
 tern.on("unload", function(_cx) end)
 
 watcher(nil)
