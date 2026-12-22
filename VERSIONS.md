@@ -8,12 +8,12 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 
 | Surface | Version | Source of truth | How it ships |
 |---|---|---|---|
-| omp renderer (`asl` in omp pane) | **0.2.21** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
-| Tern plugin (`asl` in Tern panel) | **0.2.21** | `plugin.toml:4` + `host.luau:145` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
+| omp renderer (`asl` in omp pane) | **0.2.22** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
+| Tern plugin (`asl` in Tern panel) | **0.2.22** | `plugin.toml:4` + `host.luau:145` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
 | Repo root package | 0.1.0 (dead) | `package.json` (`"private"`) | Never published; ignore |
 
 
-**Status 2026-12-22: 0.2.21 RELEASED — signed annotated tag `v0.2.21` on
+**Status 2026-12-22: 0.2.22 PREPARED (version bump only, tagging pending) — previous release: 0.2.21 RELEASED — signed annotated tag `v0.2.21` on
 `8be5dcd`, no re-pin: pins stay omp 19.8.6 / Tern 1.0.1. Includes the native
 omp credential bridge (PR #37, merge `9cb9b01`): opencode-go and zai keys
 now read from `~/.omp/agent/agent.db` as the top ladder rung. Release run
