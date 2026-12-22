@@ -213,7 +213,11 @@ local function finishCycle(gen: number, patch: any, err: string?)
 			pcall(cb, patch, nil)
 		end
 	end
-	scheduleNext(pollMs())
+	-- A raise here (e.g. a broken pollMs read) must never silently kill the
+	-- re-arm loop after a delivery; schedule a default-interval tick instead.
+	local ok, ms = pcall(pollMs)
+	local nextMs = if ok and type(ms) == "number" then ms else DEFAULT_POLL_MS
+	scheduleNext(nextMs)
 end
 
 -- One poll cycle, fail-soft. tern.fetch runs off the VM's thread and only its
