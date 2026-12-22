@@ -142,7 +142,7 @@ end)
 -- ── panel block (plugin.agent-statusline.panel) ─────────────────────────
 -- Freshness = at render (open/focus): view reads tern.kv fresh every call.
 -- The compact surfaces (segments + widget) are the live ones.
-local PLUGIN_VERSION = "0.2.19" -- keep in sync with plugin.toml + renderer package.json (lockstep enforced by release.yml tag guard)
+local PLUGIN_VERSION = "0.2.20" -- keep in sync with plugin.toml + renderer package.json (lockstep enforced by release.yml tag guard)
 local ternVersion: string? = nil
 
 -- Probe the tern version once for the footer; omit the segment when the
