@@ -1,11 +1,15 @@
 ---
 description: Dual-host (omp + Tern) version compatibility pipeline for the agent-statusline repo — research target omp and Tern releases, re-pin, run typecheck + tests, live-proof both hosts in isolated tmux, version bump, branch + PR to main, signed annotated tag to publish via CI, verify npm propagation, omp plugin install + fresh-pane stamp, and tern plugin link to the exact tag archive. Use when bringing agent-statusline up to date with a new omp (oh-my-pi) or Tern release.
-argument-hint: "omp 19.8.11 tern 1.0.3"
+argument-hint: "<omp-version> <tern-version>"
 ---
 
 # Compat Update (omp + Tern) — $ARGUMENTS
 
 Bismillah! Running the full dual-host compatibility pipeline for agent-statusline.
+
+Invocation (both versions required):
+- Positional (primary): `/compat-update 19.8.12 1.0.3` — omp first, tern second.
+- Named (also accepted): `/compat-update omp 19.8.12 tern 1.0.3`
 
 **Scope**: This command operates on `~/local-dev/getpipher/agent-statusline/` (the plugin repo; this file lives in-repo at `.omp/commands/compat-update.md`). It covers BOTH hosts: the omp renderer (npm `@getpipher/agent-statusline`) and the Tern plugin half (`host.luau` / `window.luau` / `lib/*.luau`). Do not run it against `~/local-dev/getpipher/omp-statusline` (archived, omp-only).
 
@@ -24,11 +28,14 @@ Bismillah! Running the full dual-host compatibility pipeline for agent-statuslin
 
 ### Step 1: Parse Arguments
 
-Parse `$ARGUMENTS` into host/version pairs: `omp <semver>`, `tern <semver>`, or both (`omp 19.8.11 tern 1.0.3`). Only named hosts are in scope for this run.
+Parse `$ARGUMENTS` into the omp and tern targets:
 
-- Empty `$ARGUMENTS` → ask which host(s) and target version(s), then stop.
-- Any version not matching `X.Y.Z` (numeric semver, no `v` prefix) → stop and ask.
-- A host named with the same version as the current pin is a no-op for that host; say so and continue with the other host(s) only.
+- Positional form: first token = omp target, second token = tern target; both required.
+- Named form: `omp <semver> tern <semver>` in either order, also accepted.
+- Empty `$ARGUMENTS` → ask for BOTH the omp and tern target versions, then stop (do not proceed with one host only).
+- Validate BOTH values: each must match numeric semver `X.Y.Z`, no `v` prefix. Either invalid, missing, or extra arguments → stop and ask (name which one failed).
+- A host named with the same version as its current pin is a no-op for that host; say so and continue with the other host only.
+- With both versions given (the standard case), both hosts are in scope: run the omp span audit (Step 3) AND the tern span audit (Step 4), and re-pin both.
 
 ### Step 2: Step 0 — Baseline Pin Check
 
@@ -41,7 +48,7 @@ bash scripts/check-pins.sh
 - PASS → proceed.
 - DRIFT → re-audit before anything else: do not re-pin on top of drift. Diagnose which surface drifted, fix the drift (or roll the audit back), re-run until PASS, then proceed.
 
-### Step 3: Research the omp Span (only if an omp target was given)
+### Step 3: Research the omp Span (skip only if the omp target equals the current OMP_PIN — a no-op)
 
 Enumerate EVERY omp release between the current `OMP_PIN` and the target — a compat run must clear the whole span, not just the target tag; a breaking change in an intermediate release is still breaking:
 
@@ -58,7 +65,7 @@ Theme facade probe (against the target binary, `-e` probe extension, `--mode rpc
 
 Widget-lifetime probe: `/new`, `/resume`, and session switch must re-render the widget (no stale/missing widget, no dup). kv landing test: toggle Rotate Subs (restore afterwards) — **never test with keys**; confirm the landing actually persists.
 
-### Step 4: Research the Tern Span (only if a tern target was given)
+### Step 4: Research the Tern Span (skip only if the tern target equals the current TERN_PIN — a no-op)
 
 Enumerate every release between the current `TERN_PIN` and the target:
 
