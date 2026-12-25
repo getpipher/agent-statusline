@@ -122,10 +122,10 @@ export function paceFromOverSec(paceOverSec: number): { text: string; token: str
 }
 
 function windowSeg(theme: SlTheme, w: AslWindow, now: number): string {
-  const usage = w.usagePct > 100 ? "100%+" : `${w.usagePct}%`;
+  const usage = w.usagePct > 100 ? "100%+" : `${Math.round(w.usagePct)}%`;
   const pace = paceFromOverSec(w.paceOverSec);
   return [
-    theme.fg(heat(w.usagePct), `${w.label} ${usage}/${w.elapsedPct}%`),
+    theme.fg(heat(w.usagePct), `${w.label} ${usage}/${Math.round(w.elapsedPct)}%`),
     theme.fg("dim", " ("),
     theme.fg(pace.token, pace.text),
     theme.fg("dim", " · "),

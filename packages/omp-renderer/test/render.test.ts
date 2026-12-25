@@ -691,6 +691,19 @@ test("stencil renders both quota windows when fresh", () => {
   assert.match(rows[1], /7DAY 0%\/10%/);
 });
 
+test("stencil rounds fractional percents to whole percents", () => {
+  const frac = { fetchedMs: NOW, windows: [{ label: "5hrs", usagePct: 3.86, elapsedPct: 0.4, paceOverSec: 540, resetMs: NOW + 7_200_000 }] };
+  const input = parseSnapshot(JSON.stringify({ "asl/snapshot": { ...snap, updatedMs: NOW, stencil: frac } }));
+  assert.ok(input?.stencil);
+  resetRotationState();
+  renderRows(input, { theme, now: NOW - 10_000 });
+  renderRows(input, { theme, now: NOW - 5_000 });
+  const rows = renderRows(input, { theme, now: NOW }).filter((line) => line.includes("stencil"));
+  assert.equal(rows.length, 1);
+  assert.match(rows[0], /5hrs 4%\/0%/);
+  assert.doesNotMatch(rows[0], /3\.86|0\.4%/);
+});
+
 test("stencil degrades when errored and disappears when rotStencil is off", () => {
   const errInput = parseSnapshot(JSON.stringify({ "asl/snapshot": { ...snap, stencil: stencilFixture, errors: { stencil: "stencil no key" } } }));
   assert.ok(errInput);
