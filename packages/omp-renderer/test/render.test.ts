@@ -82,6 +82,17 @@ test("windowSeg: spend segment hidden entirely when usd is undefined", () => {
   assert.doesNotMatch(lines[3]!, /\$1\.42|620\.0K/);
 });
 
+test("windowSeg: usd without tokens renders $ only, no token fragment or stray separator", () => {
+  const stripped = structuredClone(snap);
+  assert.ok(stripped.zai!.windows[0]!.tokens !== undefined, "fixture drift: zai 5hrs window lost tokens");
+  delete stripped.zai!.windows[0]!.tokens;
+  assert.equal(stripped.zai!.windows[0]!.usd, 1.42);
+  resetRotationState();
+  const lines = renderRows(stripped, { theme, now: NOW, stamp: { omp: "19.8.14", asl: "0.1.0", tern: "1.0.4" } });
+  assert.equal(lines[3], windowRow("zai", `${acc("5hrs 16%/26%")}${dim(" · ")}${ok("$1.42")}${dim(" (")}${ok("30m under")}${dim(" · ")}${dim("3h 42m")}${dim(" · 13:42")}${dim(")")}`));
+  assert.doesNotMatch(lines[3]!, /620\.0K/);
+});
+
 test("parseSnapshot: window usd/tokens are finite-only, never defaulted", () => {
   const bad = parseSnapshot(JSON.stringify({ "asl/snapshot": { seq: 1, updatedMs: NOW, zai: { windows: [{ label: "5hrs", usagePct: 10, resetMs: NOW + 1, usd: "1.42", tokens: "620" }] } } }));
   assert.equal(bad?.zai?.windows[0]?.usd, undefined);
