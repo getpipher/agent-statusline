@@ -199,6 +199,11 @@ function M.start(on_part: (part: any, err: string?) -> ())
 	scheduleNext(0)
 end
 
+function M.fresh(data: any, now: number): boolean
+	local fetched = if type(data) == "table" then data.fetchedMs else nil
+	return type(fetched) == "number" and fetched > 0 and fetched <= now and now - fetched <= 6 * 60 * 1000
+end
+
 function M.refresh()
 	scheduleNext(0)
 end
