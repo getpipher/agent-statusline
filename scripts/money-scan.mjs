@@ -198,18 +198,19 @@ function summarize(db, asOfMs, windowsSpec) {
     const aggregate = windowAggregate(db, window);
     if (aggregate) attributed.push({ ...window, aggregate });
   }
-  if (attributed.length === 0) {
-    // A usable spec was supplied but nothing matched: emit an empty byWindow.
-    chunks.push('},"byWindow":{}}\n');
-    return chunks.join('');
-  }
-  bytes -= tail.length; // undo the pre-seed; byWindow segments are counted as pushed
+  // Undo the pre-seed; byWindow segments are counted as pushed.
+  bytes -= tail.length;
   const push = (segment) => {
     const size = Buffer.byteLength(segment);
     if (bytes + size > MAX_STDOUT_BYTES) throw new ScanError('money result too large');
     bytes += size;
     chunks.push(segment);
   };
+  if (attributed.length === 0) {
+    // A usable spec was supplied but nothing matched: emit an empty byWindow.
+    push('},"byWindow":{}}\n');
+    return chunks.join('');
+  }
   push('},"byWindow":{');
   let currentKey;
   let needLabelComma = false;

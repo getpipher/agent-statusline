@@ -229,6 +229,37 @@ test('maps opencode-go to opencode and drops unknown providers', (t) => {
   assert.equal(ledger.entries, 2);
 });
 
+test('empty byWindow stays within the 1 MiB cap at the exact boundary', (t) => {
+  const root = fixture(t);
+  const one = msg('one', 1, 1, asOf);
+  const writeLabel = (label) => writeSession(root, 'repo/session.jsonl', [session(`/${label}`), one]);
+  // A spec with no matching entries emits `byWindow: {}` (17 bytes incl. the
+  // closing brace and newline), replacing the 3-byte tail; the payload that
+  // fits exactly without a spec must therefore fail with a spec.
+  const resetMs = Date.parse('2026-12-22T18:27:00.125Z');
+  const windows = { zai: { '5hrs': { resetMs, lenMs: 5 * 3600_000 } } };
+  writeLabel('x');
+  const baseline = run(root);
+  const labelBudget = mib - Buffer.byteLength(baseline.stdout) + 1;
+  const label = '\u03b1'.repeat(Math.floor(labelBudget / 2)) + 'x'.repeat(labelBudget % 2);
+  writeLabel(label);
+  assert.equal(Buffer.byteLength(run(root).stdout), mib);
+  failed(run(root, { windows }));
+});
+
+test('usable spec with no matches emits empty byWindow', (t) => {
+  const root = fixture(t);
+  const resetMs = Date.parse('2026-12-22T18:27:00.125Z');
+  writeSession(root, 'repo/session.jsonl', [
+    session('/private/repo'),
+    msg('outside', 1, 10, new Date(resetMs - 5 * 3600_000 - 1000).toISOString(), 'zai', 'glm-5'),
+    msg('bad-stamp', 2, 20, 'not-a-timestamp', 'zai', 'glm-5'),
+  ]);
+  const ledger = result(run(root, { windows: { zai: { '5hrs': { resetMs, lenMs: 5 * 3600_000 } } } }));
+  assert.deepEqual(ledger.byWindow, {});
+  assert.equal(ledger.repo.usd, 3);
+});
+
 test('no ASL_WINDOWS still emits valid output without byWindow', (t) => {
   const root = fixture(t);
   writeSession(root, 'repo/session.jsonl', [session('/private/repo'), msg('one', 2, 20, asOf)]);
