@@ -15,6 +15,10 @@
 #                  of this script's directory)
 #   OMP_BIN        omp binary to probe (default: omp)
 #   TERN_BIN       tern binary to probe (default: tern)
+#   TERN_SNAPSHOT_PATH  agent-statusline.path to check (default:
+#                  $TERN_PLUGINS_DIR/agent-statusline.path)
+#   TERN_PLUGINS_DIR  Tern plugins dir (default: ~/Library/Application
+#                  Support/Tern/plugins)
 #
 # Exit codes:
 #   0  every check OK
@@ -25,7 +29,7 @@ NO_PROBE=0
 for arg in "$@"; do
   case "$arg" in
     -h|--help)
-      sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     --no-probe)
@@ -125,6 +129,31 @@ if [ -n "$renderer_ver" ] && [ "$renderer_ver" = "$plugin_ver" ] && [ "$renderer
   printf ' OK\n'
 else
   printf ' MISMATCH\n'
+  failures=$((failures + 1))
+fi
+
+# tern_snapshot: the frozen Tern snapshot dir (via agent-statusline.path) must
+# carry the same PLUGIN_VERSION as the lockstep triple's renderer leg.
+# Filesystem-only — runs under --no-probe too. Read-only.
+snap_ver=""
+snapshot_path="${TERN_SNAPSHOT_PATH:-${TERN_PLUGINS_DIR:-$HOME/Library/Application Support/Tern/plugins}/agent-statusline.path}"
+snapshot_target=""
+if [ -f "$snapshot_path" ]; then
+  snapshot_target=$(head -n 1 "$snapshot_path" | tr -d ' \r')
+  snap_host="$snapshot_target/host.luau"
+  if [ -f "$snap_host" ]; then
+    snap_ver=$(sed -n 's/.*PLUGIN_VERSION[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$snap_host" | head -n 1)
+  fi
+fi
+printf 'tern_snapshot: path=%s target=%s PLUGIN_VERSION=%s' \
+  "${snapshot_path:-none}" "${snapshot_target:-none}" "${snap_ver:-none}"
+if [ -z "$snapshot_target" ] || [ -z "$snap_ver" ]; then
+  printf ' MISSING\n'
+  failures=$((failures + 1))
+elif [ -n "$renderer_ver" ] && [ "$snap_ver" = "$renderer_ver" ]; then
+  printf ' OK\n'
+else
+  printf ' DRIFT\n'
   failures=$((failures + 1))
 fi
 

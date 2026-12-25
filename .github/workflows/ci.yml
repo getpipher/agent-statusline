@@ -42,6 +42,9 @@ jobs:
       - name: check-pins harness tests
         run: bash test/check-pins.test.sh
 
+      - name: deploy-tern harness tests
+        run: bash test/deploy-tern.test.sh
+
       - name: Luau tests
         run: |
           curl -fsSL -o /tmp/luau.zip https://github.com/luau-lang/luau/releases/download/0.751/luau-ubuntu.zip

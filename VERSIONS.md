@@ -355,6 +355,13 @@ update §1–§2 in the same change:
       `pnpm -C packages/omp-renderer test:run` green; confirm the pane
       `asl` stamp matches the renderer version actually installed
       (`~/.omp/plugins/node_modules`), not just the repo.
+- [ ] **Tern snapshot deploy (post-release, after host install):** run
+      `scripts/deploy-tern.sh <ver>` — cuts the frozen snapshot dir from the
+      `v<ver>` tag (`git archive` → `agent-statusline-v<ver>`), verifies the
+      tag's and the snapshot's `PLUGIN_VERSION` against `<ver>`, flips
+      `agent-statusline.path`, and reloads the plugin (`--skip-reload` to
+      defer). This closes the #50 gap: on 0.2.31 the Tern half stayed on the
+      previous version because this step was manual.
 - [ ] **Tern live-proof leg (required on every Tern re-pin):** production
       Tern sets `TERM_PROGRAM=tern` and `TERM_PROGRAM_VERSION=<ver>` itself
       for the sessions it hosts. In a bare isolated tmux harness neither is
