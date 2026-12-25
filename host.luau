@@ -35,6 +35,12 @@ local function publish()
 	local minutes = config.escalateMinutes
 	snapshot.config = if type(minutes) == "number" and minutes == minutes and minutes ~= math.huge and minutes ~= -math.huge and minutes > 0
 		then { escalateMinutes = minutes } else nil
+	money.attachSpend(snapshot.money and snapshot.money.byWindow, epochMs(), {
+		{ key = "zai", windows = snapshot.zai and snapshot.zai.windows },
+		{ key = "opencode", windows = snapshot.opencode and snapshot.opencode.windows },
+		{ key = "codex", windows = snapshot.codex and snapshot.codex.windows },
+		{ key = "stencil", windows = snapshot.stencil and snapshot.stencil.windows },
+	})
 	if not pcall(tern.kv.set, "asl/snapshot", snapshot) then
 		tern.log.warn("could not publish statusline snapshot")
 	end
@@ -90,6 +96,17 @@ snapshot = {
 	errors = { zai = nil, opencode = nil, deen = nil, money = nil, stencil = nil },
 }
 publish()
+
+-- Feed the money scan the current quota windows so its byWindow totals join
+-- the same intervals the quota pollers report. money owns lenFor/encoding.
+money.setWindows(function()
+	return {
+		{ key = "zai", windows = snapshot.zai and snapshot.zai.windows },
+		{ key = "opencode", windows = snapshot.opencode and snapshot.opencode.windows },
+		{ key = "codex", windows = snapshot.codex and snapshot.codex.windows },
+		{ key = "stencil", windows = snapshot.stencil and snapshot.stencil.windows },
+	}
+end)
 
 zai.start(function(part, err)
 	mergeProvider("zai", part, err)
@@ -255,6 +272,7 @@ local function panelWindows(snap: any, now: number): any?
 		{ id = "win", head = "Window" },
 		{ id = "usage", head = "Usage" },
 		{ id = "pace", head = "Pace" },
+		{ id = "cost", head = "Cost" },
 		{ id = "resets", head = "Resets" },
 	})
 	local rows: { any } = tern.json.array({})
@@ -276,6 +294,7 @@ local function panelWindows(snap: any, now: number): any?
 						{ ui.span(label .. " " .. w.label, "mono") },
 						ui.meter_cell(math.max(0, math.min(1, w.usagePct / 100)), { 0.7, 0.9 }),
 						{ ui.span(if pace ~= "" then pace else "—", paceTone) },
+						if type(w.usd) == "number" then { ui.span("$" .. format.formatMoney(w.usd) .. (if type(w.tokens) == "number" then " · " .. format.fmtTokens(w.tokens) else ""), "dim") } else {},
 						{ ui.span(format.formatResetAbs(w.resetMs, now), "dim") },
 					}
 				end

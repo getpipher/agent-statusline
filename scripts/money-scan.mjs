@@ -10,6 +10,19 @@ const TOKEN_PARTS = ['input', 'output', 'cacheRead', 'cacheWrite'];
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const isoStamp = /^(\d{4})-(\d\d)-(\d\d)(?:[Tt ](\d\d):(\d\d)(?::(\d\d))?(?:\.(\d+))?(?:[Zz]|([+-])(\d\d):?(\d\d?))?)?$/;
 
+const PROVIDER_KEYS = { stencil: 'stencil', zai: 'zai', codex: 'codex', 'opencode-go': 'opencode' };
+
+function parseWindowsSpec() {
+  const raw = process.env.ASL_WINDOWS;
+  if (raw === undefined) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 class ScanError extends Error {}
 
 function timestamp(value) {
@@ -121,7 +134,7 @@ function checkedBucket(usd, tokens) {
   return { usd, tokens };
 }
 
-function summarize(db, asOfMs) {
+function summarize(db, asOfMs, windowsSpec) {
   const hour = Math.floor(asOfMs / HOUR_MS) * HOUR_MS;
   const dayEndsMs = new Date(asOfMs).setHours(24, 0, 0, 0);
   const totals = db.prepare(`
@@ -161,11 +174,89 @@ function summarize(db, asOfMs) {
     if (bytes > MAX_STDOUT_BYTES) throw new ScanError('money result too large');
     chunks.push(row);
   }
-  chunks.push(tail);
+  // byWindow: SQL aggregation per (provider, label) over the exact interval
+  // [resetMs - lenMs, resetMs). Only providers/labels with >= 1 attributed
+  // entry are emitted; absent entirely when windowsSpec has no usable window.
+  const windows = [];
+  if (windowsSpec) {
+    for (const [providerKey, labels] of Object.entries(windowsSpec)) {
+      if (labels === null || typeof labels !== 'object' || Array.isArray(labels)) continue;
+      const rawProviders = Object.keys(PROVIDER_KEYS).filter((raw) => PROVIDER_KEYS[raw] === providerKey);
+      if (rawProviders.length === 0) continue;
+      for (const [label, window] of Object.entries(labels)) {
+        if (window === null || typeof window !== 'object'
+          || !Number.isFinite(window.resetMs) || !Number.isFinite(window.lenMs)
+          // The host filters len > 0 and resetMs > 0 in windowsEnv; the scanner is the last gate.
+          || window.resetMs <= 0 || window.lenMs <= 0) continue;
+        windows.push({ providerKey, label, rawProviders, startMs: window.resetMs - window.lenMs, resetMs: window.resetMs });
+      }
+    }
+  }
+  if (windows.length === 0) {
+    // A spec that parsed but yielded no usable window still reports byWindow:
+    // {} (usable input, zero matches); only an unparseable/wrong-shape spec
+    // is treated as absent and omits byWindow entirely.
+    if (windowsSpec) {
+      // Undo the pre-seeded tail so the replacement byWindow tail is
+      // cap-checked like every other segment (cf. 5918e97).
+      bytes -= tail.length;
+      const segment = '},"byWindow":{}}\n';
+      if (bytes + Buffer.byteLength(segment) > MAX_STDOUT_BYTES) throw new ScanError('money result too large');
+      chunks.push(segment);
+    } else {
+      chunks.push(tail);
+    }
+    return chunks.join('');
+  }
+  const attributed = [];
+  for (const window of windows) {
+    const aggregate = windowAggregate(db, window);
+    if (aggregate) attributed.push({ ...window, aggregate });
+  }
+  // Undo the pre-seed; byWindow segments are counted as pushed.
+  bytes -= tail.length;
+  const push = (segment) => {
+    const size = Buffer.byteLength(segment);
+    if (bytes + size > MAX_STDOUT_BYTES) throw new ScanError('money result too large');
+    bytes += size;
+    chunks.push(segment);
+  };
+  if (attributed.length === 0) {
+    // A usable spec was supplied but nothing matched: emit an empty byWindow.
+    push('},"byWindow":{}}\n');
+    return chunks.join('');
+  }
+  push('},"byWindow":{');
+  let currentKey;
+  let needLabelComma = false;
+  for (const { providerKey, label, resetMs, aggregate } of attributed) {
+    if (providerKey !== currentKey) {
+      if (currentKey !== undefined) push('},');
+      push(JSON.stringify(providerKey) + ':{');
+      currentKey = providerKey;
+      needLabelComma = false;
+    }
+    if (needLabelComma) push(',');
+    // resetMs is the scanned interval end: the host uses it to refuse
+    // attaching a stale bucket to a rolled-forward window of the same label.
+    push(JSON.stringify(label) + ':' + JSON.stringify({ usd: aggregate.usd, tokens: aggregate.tokens, resetMs }));
+    needLabelComma = true;
+  }
+  push('}}}\n');
   return chunks.join('');
 }
 
-async function scan(root) {
+function windowAggregate(db, { rawProviders, startMs, resetMs }) {
+  const placeholders = rawProviders.map(() => '?').join(',');
+  const row = db.prepare(`
+    SELECT count(*) AS n, total(usd) AS usd, total(tokens) AS tokens
+    FROM entries
+    WHERE provider IN (${placeholders}) AND stamp IS NOT NULL AND stamp >= ? AND stamp < ?
+  `).get(...rawProviders, startMs, resetMs);
+  return row.n > 0 ? checkedBucket(row.usd, row.tokens) : null;
+}
+
+async function scan(root, windowsSpec) {
   if (!(await stat(root)).isDirectory()) throw new ScanError('invalid sessions directory');
   const { DatabaseSync } = await import('node:sqlite');
   // An empty SQLite filename opens a private, automatically deleted temporary disk database.
@@ -178,14 +269,14 @@ async function scan(root) {
       CREATE TABLE repos (repo_id INTEGER PRIMARY KEY, label BLOB NOT NULL UNIQUE) STRICT;
       CREATE TABLE entries (
         id BLOB PRIMARY KEY, repo_id INTEGER NOT NULL, stamp INTEGER, sub INTEGER NOT NULL,
-        usd REAL NOT NULL, tokens REAL NOT NULL
+        usd REAL NOT NULL, tokens REAL NOT NULL, provider TEXT, model TEXT
       ) WITHOUT ROWID, STRICT;
       BEGIN;
     `);
     const addRepo = db.prepare('INSERT INTO repos (label) VALUES (?) ON CONFLICT (label) DO NOTHING');
     const getRepoId = db.prepare('SELECT repo_id FROM repos WHERE label = ?');
     const findEntry = db.prepare('SELECT 1 FROM entries WHERE id = ?');
-    const addEntry = db.prepare('INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?)');
+    const addEntry = db.prepare('INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
     function repoId(name) {
       const label = Buffer.from(name, 'utf16le');
       const added = addRepo.run(label);
@@ -196,7 +287,9 @@ async function scan(root) {
       // UTF-16 bytes preserve exact, case-sensitive JS string identity, even embedded NULs.
       const key = Buffer.from(entry.id, 'utf16le');
       if (findEntry.get(key)) return;
-      addEntry.run(key, currentRepoId(), timestamp(entry.timestamp), sub, usd, tokens(usage));
+      addEntry.run(key, currentRepoId(), timestamp(entry.timestamp), sub, usd, tokens(usage),
+        typeof entry.message.provider === 'string' ? entry.message.provider : null,
+        typeof entry.message.model === 'string' ? entry.message.model : null);
       if (++batch === BATCH_ROWS) {
         db.exec('COMMIT; BEGIN;');
         batch = 0;
@@ -204,7 +297,7 @@ async function scan(root) {
     }
     await scanTree(root, 0, record, repoId);
     db.exec('COMMIT;');
-    return summarize(db, Date.now());
+    return summarize(db, Date.now(), windowsSpec);
   } finally {
     db.close();
   }
@@ -213,7 +306,7 @@ async function scan(root) {
 try {
   const [, , root] = process.argv;
   if (process.argv.length !== 3 || !isAbsolute(root)) throw new ScanError('expected absolute sessions directory');
-  process.stdout.write(await scan(resolve(root)));
+  process.stdout.write(await scan(resolve(root), parseWindowsSpec()));
 } catch (error) {
   // Never forward paths, source lines, repo names or SQLite error text to Tern.
   process.stderr.write(`${error instanceof ScanError ? error.message : 'money scan failed'}\n`);

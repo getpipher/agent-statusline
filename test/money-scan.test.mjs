@@ -9,11 +9,14 @@ import test from 'node:test';
 const worker = fileURLToPath(new URL('../scripts/money-scan.mjs', import.meta.url));
 const mib = 1024 * 1024;
 const bucket = (usd, tokens) => ({ usd, tokens });
+const windowBucket = (usd, tokens, resetMs) => ({ usd, tokens, resetMs });
 const session = (cwd) => ({ type: 'session', cwd });
-const msg = (id, total, totalTokens, timestamp) => ({
-  type: 'message', id, timestamp,
-  message: { role: 'assistant', usage: { totalTokens, cost: { total } } },
-});
+const msg = (id, total, totalTokens, timestamp, provider, model) => {
+  const message = { role: 'assistant', usage: { totalTokens, cost: { total } } };
+  if (provider !== undefined) message.provider = provider;
+  if (model !== undefined) message.model = model;
+  return { type: 'message', id, timestamp, message };
+};
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'private sessions with spaces-'));
@@ -28,7 +31,7 @@ function writeSession(root, path, lines) {
   return file;
 }
 
-function run(root, { time = '2026-12-22T18:27:00.125Z', tz = 'Asia/Kathmandu', advanceOnOpen } = {}) {
+function run(root, { time = '2026-12-22T18:27:00.125Z', tz = 'Asia/Kathmandu', advanceOnOpen, windows, windowsRaw } = {}) {
   // The fixture changes only the clock; directory/file reads and SQLite are real.
   const clock = `
     import fs from 'node:fs/promises';
@@ -46,8 +49,15 @@ function run(root, { time = '2026-12-22T18:27:00.125Z', tz = 'Asia/Kathmandu', a
       syncBuiltinESMExports();
     }
   `;
+  // windowsRaw bypasses JSON.stringify to exercise parseWindowsSpec guards.
+  const env = { ...process.env, TZ: tz };
+  if (windowsRaw !== undefined) env.ASL_WINDOWS = windowsRaw;
+  else if (windows === undefined) delete env.ASL_WINDOWS;
+  else env.ASL_WINDOWS = JSON.stringify(windows);
   return spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(clock)}`, worker, root], {
-    encoding: 'utf8', env: { ...process.env, TZ: tz }, maxBuffer: 16 * mib, timeout: 10_000,
+    encoding: 'utf8',
+    env,
+    maxBuffer: 16 * mib, timeout: 10_000,
   });
 }
 
@@ -192,4 +202,184 @@ test('accepts exactly 1 MiB of UTF-8 stdout but fails atomically one byte over',
   assert.equal(Buffer.byteLength(max.stdout), mib);
   writeLabel(label + 'x');
   failed(run(root));
+});
+
+test('attributes spend by exact interval join, not rolling bucket', (t) => {
+  const root = fixture(t);
+  const resetMs = Date.parse('2026-12-22T18:27:00.125Z');
+  const len = 5 * 3600_000;
+  writeSession(root, 'repo/session.jsonl', [
+    session('/private/repo'),
+    msg('at-start', 1, 10, new Date(resetMs - len).toISOString(), 'zai', 'glm-5'),
+    msg('before', 2, 20, new Date(resetMs - len - 1).toISOString(), 'zai', 'glm-5'),
+    msg('at-reset', 3, 30, new Date(resetMs).toISOString(), 'zai', 'glm-5'),
+    msg('inside', 4, 40, new Date(resetMs - 1000).toISOString(), 'zai', 'glm-5'),
+    msg('unknown', 5, 50, new Date(resetMs - 1000).toISOString(), 'anthropic', 'claude'),
+    msg('no-provider', 6, 60, new Date(resetMs - 1000).toISOString()),
+  ]);
+  const ledger = result(run(root, { windows: { zai: { '5hrs': { resetMs, lenMs: len } } } }));
+  assert.deepEqual(ledger.byWindow, { zai: { '5hrs': windowBucket(5, 50, resetMs) } });
+  assert.equal(ledger.byWindow.zai['5hrs'].resetMs, resetMs); // interval identity for the host attach gate
+  assert.equal(ledger.repo.usd, 21); // all entries still counted globally
+});
+
+test('maps opencode-go to opencode and drops unknown providers', (t) => {
+  const root = fixture(t);
+  const resetMs = Date.parse('2026-12-22T18:27:00.125Z');
+  writeSession(root, 'repo/session.jsonl', [
+    session('/private/repo'),
+    msg('go', 1, 10, new Date(resetMs - 1000).toISOString(), 'opencode-go', 'deepseek'),
+    msg('other', 2, 20, new Date(resetMs - 1000).toISOString(), 'opencode', 'x'),
+  ]);
+  const ledger = result(run(root, { windows: { opencode: { '5hrs': { resetMs, lenMs: 5 * 3600_000 } } } }));
+  assert.deepEqual(ledger.byWindow, { opencode: { '5hrs': windowBucket(1, 10, resetMs) } });
+  assert.equal(ledger.entries, 2);
+});
+
+test('empty byWindow stays within the 1 MiB cap at the exact boundary', (t) => {
+  const root = fixture(t);
+  const one = msg('one', 1, 1, asOf);
+  const writeLabel = (label) => writeSession(root, 'repo/session.jsonl', [session(`/${label}`), one]);
+  // A spec with no matching entries emits `byWindow: {}` (17 bytes incl. the
+  // closing brace and newline), replacing the 3-byte tail; the payload that
+  // fits exactly without a spec must therefore fail with a spec.
+  const resetMs = Date.parse('2026-12-22T18:27:00.125Z');
+  const windows = { zai: { '5hrs': { resetMs, lenMs: 5 * 3600_000 } } };
+  writeLabel('x');
+  const baseline = run(root);
+  const labelBudget = mib - Buffer.byteLength(baseline.stdout) + 1;
+  const label = '\u03b1'.repeat(Math.floor(labelBudget / 2)) + 'x'.repeat(labelBudget % 2);
+  writeLabel(label);
+  assert.equal(Buffer.byteLength(run(root).stdout), mib);
+  failed(run(root, { windows }));
+});
+
+test('parsed-but-empty byWindow early return still honors the 1 MiB cap', (t) => {
+  const root = fixture(t);
+  const one = msg('one', 1, 1, asOf);
+  const writeLabel = (label) => writeSession(root, 'repo/session.jsonl', [session(`/${label}`), one]);
+  // The spec parses but yields zero usable windows, so the empty-byWindow
+  // early return pushes `,"byWindow":{}}\n` (17 bytes) in place of the 3-byte
+  // tail. At the exact boundary that 14-byte growth must trip the cap check.
+  const windows = { zai: {} };
+  writeLabel('x');
+  const baseline = run(root);
+  const labelBudget = mib - Buffer.byteLength(baseline.stdout) + 1;
+  const label = '\u03b1'.repeat(Math.floor(labelBudget / 2)) + 'x'.repeat(labelBudget % 2);
+  writeLabel(label);
+  assert.equal(Buffer.byteLength(run(root).stdout), mib);
+  failed(run(root, { windows }));
+});
+
+test('a leaked ASL_WINDOWS in the harness env does not reach a no-spec run', (t) => {
+  const root = fixture(t);
+  writeSession(root, 'repo/session.jsonl', [session('/private/repo'), msg('one', 2, 20, asOf)]);
+  process.env.ASL_WINDOWS = JSON.stringify({ zai: { '5hrs': { resetMs: Date.parse(asOf) + 3600_000, lenMs: 5 * 3600_000 } } });
+  try {
+    const ledger = result(run(root));
+    assert.equal(ledger.byWindow, undefined);
+  } finally {
+    delete process.env.ASL_WINDOWS;
+  }
+});
+
+test('malformed ASL_WINDOWS values never fail the scan or emit byWindow', (t) => {
+  const root = fixture(t);
+  writeSession(root, 'repo/session.jsonl', [session('/private/repo'), msg('one', 2, 20, asOf)]);
+  const resetMs = Date.parse(asOf) + 3600_000;
+  const lenMs = 5 * 3600_000;
+  // Unusable specs (parse failure, wrong top-level shape) must be equivalent:
+  // exit 0, valid JSON, no byWindow key at all.
+  for (const raw of ['{', '[1,2]', 'null', '"scalar"', '42']) {
+    const ledger = result(run(root, { windowsRaw: raw }));
+    assert.equal(ledger.byWindow, undefined, `raw ${raw} must not emit byWindow`);
+    assert.deepEqual(ledger.day, bucket(2, 20), `raw ${raw} must keep totals`);
+  }
+  // Specs that parse but contain no usable window emit `byWindow: {}`
+  // (aligned by b59c90db); only unparseable specs above omit the key. The
+  // pinned fork lives in the windows-shape test below.
+  const invalidWindow = result(run(root, { windowsRaw: JSON.stringify({ zai: { '5hrs': {} } }) }));
+  assert.deepEqual(invalidWindow.day, bucket(2, 20));
+  const unknownProvider = result(run(root, { windowsRaw: JSON.stringify({ 'no-such-provider': { '5hrs': { resetMs, lenMs } } }) }));
+  assert.deepEqual(unknownProvider.day, bucket(2, 20));
+});
+
+test('spec-shaped values with no usable windows emit an empty byWindow', (t) => {
+  const root = fixture(t);
+  writeSession(root, 'repo/session.jsonl', [session('/private/repo'), msg('one', 2, 20, asOf)]);
+  const resetMs = Date.parse(asOf) + 3600_000;
+  const lenMs = 5 * 3600_000;
+  // A parsed spec object is usable input even when every window inside is
+  // dropped or matches nothing: the scan then reports byWindow: {} rather
+  // than pretending no spec was given.
+  for (const [name, spec] of Object.entries({
+    'unknown providerKey': { 'no-such-provider': { '5hrs': { resetMs, lenMs } } },
+    'missing resetMs': { zai: { '5hrs': { lenMs } } },
+    'string-typed lenMs': { zai: { '5hrs': { resetMs, lenMs: '5h' } } },
+    'non-positive lenMs': { zai: { '5hrs': { resetMs, lenMs: 0 } } },
+    'non-positive resetMs': { zai: { '5hrs': { resetMs: -5, lenMs } } },
+    'zero valid windows': { zai: {} },
+  })) {
+    const ledger = result(run(root, { windowsRaw: JSON.stringify(spec) }));
+    assert.deepEqual(ledger.byWindow, {}, `${name} must emit an empty byWindow`);
+    assert.deepEqual(ledger.day, bucket(2, 20), `${name} must keep totals`);
+  }
+});
+
+test('nested windows of one provider aggregate the same entry into both buckets', (t) => {
+  const root = fixture(t);
+  const longReset = Date.parse('2026-12-29T18:27:00.125Z');
+  const shortReset = Date.parse('2026-12-22T23:27:00.125Z');
+  // 5hrs window nested inside the 7DAY window of the same provider.
+  writeSession(root, 'repo/session.jsonl', [
+    session('/private/repo'),
+    msg('both', 4, 40, new Date(shortReset - 1000).toISOString(), 'zai', 'glm-5'),
+    msg('long-only', 2, 20, new Date(shortReset + 3600_000).toISOString(), 'zai', 'glm-5'),
+  ]);
+  const ledger = result(run(root, { windows: { zai: {
+    '5hrs': { resetMs: shortReset, lenMs: 5 * 3600_000 },
+    '7DAY': { resetMs: longReset, lenMs: 7 * 24 * 3600_000 },
+  } } }));
+  // Per-label independent aggregation: no first-match short-circuit.
+  assert.deepEqual(ledger.byWindow, { zai: {
+    '5hrs': windowBucket(4, 40, shortReset),
+    '7DAY': windowBucket(6, 60, longReset),
+  } });
+});
+
+test('usable spec with no matches emits empty byWindow', (t) => {
+  const root = fixture(t);
+  const resetMs = Date.parse('2026-12-22T18:27:00.125Z');
+  writeSession(root, 'repo/session.jsonl', [
+    session('/private/repo'),
+    msg('outside', 1, 10, new Date(resetMs - 5 * 3600_000 - 1000).toISOString(), 'zai', 'glm-5'),
+    msg('bad-stamp', 2, 20, 'not-a-timestamp', 'zai', 'glm-5'),
+  ]);
+  const ledger = result(run(root, { windows: { zai: { '5hrs': { resetMs, lenMs: 5 * 3600_000 } } } }));
+  assert.deepEqual(ledger.byWindow, {});
+  assert.equal(ledger.repo.usd, 3);
+});
+
+test('drops spec windows with non-positive lenMs or resetMs', (t) => {
+  const root = fixture(t);
+  const resetMs = Date.parse('2026-12-22T18:27:00.125Z');
+  writeSession(root, 'repo/session.jsonl', [
+    session('/private/repo'),
+    msg('inside', 4, 40, new Date(resetMs - 1000).toISOString(), 'zai', 'glm-5'),
+  ]);
+  const ledger = result(run(root, { windows: { zai: {
+    '5hrs': { resetMs, lenMs: 5 * 3600_000 },
+    'zero-len': { resetMs, lenMs: 0 },
+    'neg-reset': { resetMs: -5, lenMs: 3600_000 },
+  } } }));
+  // The host filters len > 0 and resetMs > 0 in windowsEnv; the scanner is the last gate.
+  assert.deepEqual(ledger.byWindow, { zai: { '5hrs': windowBucket(4, 40, resetMs) } });
+});
+
+test('no ASL_WINDOWS still emits valid output without byWindow', (t) => {
+  const root = fixture(t);
+  writeSession(root, 'repo/session.jsonl', [session('/private/repo'), msg('one', 2, 20, asOf)]);
+  const ledger = result(run(root));
+  assert.equal(ledger.byWindow, undefined);
+  assert.deepEqual(ledger.day, bucket(2, 20));
 });

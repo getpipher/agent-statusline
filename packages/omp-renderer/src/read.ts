@@ -19,6 +19,8 @@ export interface AslWindow {
   elapsedPct: number;
   paceOverSec: number;
   resetMs: number;
+  usd?: number;
+  tokens?: number;
 }
 
 export interface AslMoneyWindow {
@@ -101,7 +103,9 @@ function window_(v: unknown): AslWindow | undefined {
   const usagePct = num(w.usagePct);
   const resetMs = num(w.resetMs);
   if (label === undefined || usagePct === undefined || resetMs === undefined) return undefined;
-  return { label, usagePct, resetMs, elapsedPct: num(w.elapsedPct) ?? 0, paceOverSec: num(w.paceOverSec) ?? 0 };
+  const usd = num(w.usd);
+  const tokens = num(w.tokens);
+  return { label, usagePct, resetMs, elapsedPct: num(w.elapsedPct) ?? 0, paceOverSec: num(w.paceOverSec) ?? 0, ...(usd !== undefined ? { usd } : {}), ...(tokens !== undefined ? { tokens } : {}) };
 }
 
 function provider(v: unknown): AslProvider | undefined {

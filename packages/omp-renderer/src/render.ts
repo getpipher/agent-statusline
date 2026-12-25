@@ -124,15 +124,22 @@ export function paceFromOverSec(paceOverSec: number): { text: string; token: str
 function windowSeg(theme: SlTheme, w: AslWindow, now: number): string {
   const usage = w.usagePct > 100 ? "100%+" : `${Math.round(w.usagePct)}%`;
   const pace = paceFromOverSec(w.paceOverSec);
-  return [
+  const parts = [
     theme.fg(heat(w.usagePct), `${w.label} ${usage}/${Math.round(w.elapsedPct)}%`),
+  ];
+  if (w.usd !== undefined) {
+    parts.push(theme.fg("dim", " · "), theme.fg("success", `$${w.usd.toFixed(2)}`));
+    if (w.tokens !== undefined) parts.push(theme.fg("dim", ` ${fmtTokens(w.tokens)}`));
+  }
+  parts.push(
     theme.fg("dim", " ("),
     theme.fg(pace.token, pace.text),
     theme.fg("dim", " · "),
     theme.fg("dim", formatReset(w.resetMs, now)),
     theme.fg("dim", ` · ${formatResetAbs(w.resetMs, now)}`),
     theme.fg("dim", ")"),
-  ].join("");
+  );
+  return parts.join("");
 }
 
 function providerLines(theme: SlTheme, providerLabel: string, data: AslProvider, now: number, accent: AccentFn | null): string[] {

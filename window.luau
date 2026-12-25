@@ -19,7 +19,7 @@ local keysStore = require("./lib/keys")
 local bridge = require("./lib/bridge")
 local moneyView = require("./lib/money_view")
 
-type AslWindow = { label: string, usagePct: number, elapsedPct: number, paceOverSec: number, resetMs: number, durationMs: number? }
+type AslWindow = { label: string, usagePct: number, elapsedPct: number, paceOverSec: number, resetMs: number, durationMs: number?, usd: number?, tokens: number? }
 
 -- ── prebuilt chrome pieces (written by timer callbacks, read by formatters)
 local segPrayer: any? = nil
@@ -249,6 +249,7 @@ local function windowRowsFrom(providerLabel: string, data: any, now: number): { 
 			rows[#rows + 1] = {
 				label = providerLabel .. " " .. w.label,
 				text = math.floor(w.usagePct + 0.5) .. "%/" .. math.floor((w.elapsedPct or 0) + 0.5) .. "%"
+					.. (if type(w.usd) == "number" then " · $" .. format.formatMoney(w.usd) .. (if type(w.tokens) == "number" then " " .. format.fmtTokens(w.tokens) else "") else "")
 					.. " ("
 					.. windows.paceText(len, w.usagePct, w.elapsedPct or 0)
 					.. " · "
