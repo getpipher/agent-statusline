@@ -14,7 +14,7 @@ local RESULT_FIELDS: { [string]: boolean } = {
 }
 
 local onPart: ((any, string?) -> ())? = nil
-local windowsSource: (() -> { { key: string, windows: { any } } }?)? = nil
+local windowsSource: (() -> { { key: string, windows: { any }? } }?)? = nil
 local inFlight: { watchdog: any, child: any, chunks: { string } }? = nil
 local stopped = false
 local pollTimer: any = nil
@@ -52,7 +52,7 @@ end
 
 -- Attach scan byWindow spend onto live quota windows. Mutates window tables
 -- in place; expired or unmatched windows get no usd/tokens keys at all.
-function M.attachSpend(byWindow: any, now: number, providers: { { key: string, windows: { any } } }): ()
+function M.attachSpend(byWindow: any, now: number, providers: { { key: string, windows: { any }? } }): ()
 	if type(providers) ~= "table" then
 		return
 	end
@@ -288,7 +288,7 @@ local function poll()
 	end
 end
 
-function M.setWindows(source: (() -> { { key: string, windows: { any } } }?)?)
+function M.setWindows(source: (() -> { { key: string, windows: { any }? } }?)?)
 	windowsSource = source
 end
 function M.start(cb: (part: any, err: string?) -> ())
