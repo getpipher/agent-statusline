@@ -214,7 +214,7 @@ function summarize(db, asOfMs, windowsSpec) {
   push('},"byWindow":{');
   let currentKey;
   let needLabelComma = false;
-  for (const { providerKey, label, aggregate } of attributed) {
+  for (const { providerKey, label, resetMs, aggregate } of attributed) {
     if (providerKey !== currentKey) {
       if (currentKey !== undefined) push('},');
       push(JSON.stringify(providerKey) + ':{');
@@ -222,7 +222,9 @@ function summarize(db, asOfMs, windowsSpec) {
       needLabelComma = false;
     }
     if (needLabelComma) push(',');
-    push(JSON.stringify(label) + ':' + JSON.stringify(checkedBucket(aggregate.usd, aggregate.tokens)));
+    // resetMs is the scanned interval end: the host uses it to refuse
+    // attaching a stale bucket to a rolled-forward window of the same label.
+    push(JSON.stringify(label) + ':' + JSON.stringify({ usd: aggregate.usd, tokens: aggregate.tokens, resetMs }));
     needLabelComma = true;
   }
   push('}}}\n');

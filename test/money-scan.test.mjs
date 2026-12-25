@@ -9,6 +9,7 @@ import test from 'node:test';
 const worker = fileURLToPath(new URL('../scripts/money-scan.mjs', import.meta.url));
 const mib = 1024 * 1024;
 const bucket = (usd, tokens) => ({ usd, tokens });
+const windowBucket = (usd, tokens, resetMs) => ({ usd, tokens, resetMs });
 const session = (cwd) => ({ type: 'session', cwd });
 const msg = (id, total, totalTokens, timestamp, provider, model) => {
   const message = { role: 'assistant', usage: { totalTokens, cost: { total } } };
@@ -212,7 +213,8 @@ test('attributes spend by exact interval join, not rolling bucket', (t) => {
     msg('no-provider', 6, 60, new Date(resetMs - 1000).toISOString()),
   ]);
   const ledger = result(run(root, { windows: { zai: { '5hrs': { resetMs, lenMs: len } } } }));
-  assert.deepEqual(ledger.byWindow, { zai: { '5hrs': bucket(5, 50) } });
+  assert.deepEqual(ledger.byWindow, { zai: { '5hrs': windowBucket(5, 50, resetMs) } });
+  assert.equal(ledger.byWindow.zai['5hrs'].resetMs, resetMs); // interval identity for the host attach gate
   assert.equal(ledger.repo.usd, 21); // all entries still counted globally
 });
 
@@ -225,7 +227,7 @@ test('maps opencode-go to opencode and drops unknown providers', (t) => {
     msg('other', 2, 20, new Date(resetMs - 1000).toISOString(), 'opencode', 'x'),
   ]);
   const ledger = result(run(root, { windows: { opencode: { '5hrs': { resetMs, lenMs: 5 * 3600_000 } } } }));
-  assert.deepEqual(ledger.byWindow, { opencode: { '5hrs': bucket(1, 10) } });
+  assert.deepEqual(ledger.byWindow, { opencode: { '5hrs': windowBucket(1, 10, resetMs) } });
   assert.equal(ledger.entries, 2);
 });
 

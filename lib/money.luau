@@ -35,6 +35,21 @@ local function validBucket(v: any): boolean
 	return true
 end
 
+-- byWindow buckets additionally carry interval identity: a numeric, positive
+-- resetMs marking the scanned interval's end. Totals buckets never carry it,
+-- so validBucket's strict key set is deliberately not reused here.
+local function validWindowBucket(v: any): boolean
+	if type(v) ~= "table" or not finite(v.usd) or not finite(v.tokens) or not finite(v.resetMs) or v.resetMs <= 0 then
+		return false
+	end
+	for key in v do
+		if key ~= "usd" and key ~= "tokens" and key ~= "resetMs" then
+			return false
+		end
+	end
+	return true
+end
+
 -- Attach scan byWindow spend onto live quota windows. Mutates window tables
 -- in place; expired or unmatched windows get no usd/tokens keys at all.
 function M.attachSpend(byWindow: any, now: number, providers: { { key: string, windows: { any } } }): ()
@@ -54,7 +69,10 @@ function M.attachSpend(byWindow: any, now: number, providers: { { key: string, w
 					if type(labels) == "table" and type(w.label) == "string"
 						and type(w.resetMs) == "number" and w.resetMs > now then
 						local bucket = labels[w.label]
-						if validBucket(bucket) then
+						-- resetMs equality ties the bucket to this exact interval:
+						-- a same-label bucket scanned before the window rolled
+						-- forward must not attach to the new interval.
+						if validWindowBucket(bucket) and bucket.resetMs == w.resetMs then
 							w.usd = bucket.usd
 							w.tokens = bucket.tokens
 						end
@@ -121,7 +139,7 @@ local function readPatch(stdout: string?): any?
 				return nil
 			end
 			for label, bucket in labels do
-				if type(label) ~= "string" or not validBucket(bucket) then
+				if type(label) ~= "string" or not validWindowBucket(bucket) then
 					return nil
 				end
 			end
