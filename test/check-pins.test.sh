@@ -138,7 +138,7 @@ run_case_flag snapshot-drift 1 'tern_snapshot:.*DRIFT' --no-probe \
   VERSIONS_FILE="$TMP/VERSIONS.md" ASL_REPO_DIR="$TMP/repo" \
   TERN_SNAPSHOT_PATH="$TMP/plugins/agent-statusline-drift.path"
 
-run_case_flag snapshot-path-missing 1 'tern_snapshot:.*MISSING' --no-probe \
+run_case_flag snapshot-path-missing 0 'tern_snapshot:.*SKIP' --no-probe \
   VERSIONS_FILE="$TMP/VERSIONS.md" ASL_REPO_DIR="$TMP/repo" \
   TERN_SNAPSHOT_PATH="$TMP/plugins/agent-statusline-absent.path"
 

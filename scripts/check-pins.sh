@@ -134,7 +134,10 @@ fi
 
 # tern_snapshot: the frozen Tern snapshot dir (via agent-statusline.path) must
 # carry the same PLUGIN_VERSION as the lockstep triple's renderer leg.
-# Filesystem-only — runs under --no-probe too. Read-only.
+# Filesystem-only — runs under --no-probe too. Read-only. No .path file
+# (machine without a Tern deploy, e.g. CI) is a neutral SKIP; a present .path
+# whose target lacks host.luau/PLUGIN_VERSION is MISSING; version mismatch is
+# DRIFT.
 snap_ver=""
 snapshot_path="${TERN_SNAPSHOT_PATH:-${TERN_PLUGINS_DIR:-$HOME/Library/Application Support/Tern/plugins}/agent-statusline.path}"
 snapshot_target=""
@@ -147,7 +150,9 @@ if [ -f "$snapshot_path" ]; then
 fi
 printf 'tern_snapshot: path=%s target=%s PLUGIN_VERSION=%s' \
   "${snapshot_path:-none}" "${snapshot_target:-none}" "${snap_ver:-none}"
-if [ -z "$snapshot_target" ] || [ -z "$snap_ver" ]; then
+if [ -z "$snapshot_target" ]; then
+  printf ' SKIP (no agent-statusline.path — no Tern snapshot deployed)\n'
+elif [ -z "$snap_ver" ]; then
   printf ' MISSING\n'
   failures=$((failures + 1))
 elif [ -n "$renderer_ver" ] && [ "$snap_ver" = "$renderer_ver" ]; then
