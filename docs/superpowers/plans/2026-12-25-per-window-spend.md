@@ -40,7 +40,7 @@
 - Consumes: existing entry shape — `entry.message.usage.cost.total` (finite gate at line 97), `timestamp(entry.timestamp)`, `tokens(usage)` (lines 33-41), `checkedBucket(usd, tokens)` (lines 119-122).
 - Produces: `scan(root, windowsSpec)` where `windowsSpec: { providerKey: { label: { resetMs: number, lenMs: number } } } | null`. Stdout JSON gains `byWindow: { [providerKey: string]: { [label: string]: { usd: number, tokens: number } } }` (only providers/labels with at least one attributed entry; absent entirely when `windowsSpec` is null/empty — Task 2's validator requires this).
 - Transport (pinned): `ASL_WINDOWS` env var, JSON-encoded by the host (`lib/money.luau` Task 2), parsed by the scan at the top-level `try` block; argv stays exactly `[worker, root]` (`#argv == 3` guard unchanged, `test/money-poll.test.luau` asserts it). The scan maps entry `message.provider` through `PROVIDER_KEYS = { stencil: 'stencil', zai: 'zai', codex: 'codex', 'opencode-go': 'opencode' }`; unknown/absent → no `byWindow` attribution (global totals only).
-- Interval join (body given — algorithm not determined by signature+tests): for each entry with finite `usd`, compute `ts = timestamp(entry.timestamp)`; if `ts === null` skip `byWindow` attribution (existing totals behavior unchanged). For each `(providerKey, label)` in `windowsSpec` matching the entry's mapped provider: if `resetMs - lenMs <= ts && ts < resetMs`, add `usd`/`tokens` to `byWindow[providerKey][label]` via `checkedBucket` accumulation. An entry may match at most one label per provider (first match wins — labels within a provider are disjoint by construction; assert-free, do not error).
+- Interval join (body given — algorithm not determined by signature+tests): for each entry with finite `usd`, compute `ts = timestamp(entry.timestamp)`; if `ts === null` skip `byWindow` attribution (existing totals behavior unchanged). For each `(providerKey, label)` in `windowsSpec` matching the entry's mapped provider: if `resetMs - lenMs <= ts && ts < resetMs`, add `usd`/`tokens` to `byWindow[providerKey][label]` via `checkedBucket` accumulation. The join is independent per label: an entry is attributed to every window whose `[resetMs - lenMs, resetMs)` interval contains it — e.g. a 5hrs interval lies inside the same provider's 7DAY/MONTH intervals, so one entry legitimately belongs to several windows. Assert-free, do not error.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -282,7 +282,7 @@ Run: `git log --oneline -5` to confirm the five task commits, then `git diff --s
 
 - [ ] **Step 3: Confirm no version bump**
 
-Run: `git diff HEAD~5..HEAD -- plugin.toml packages/omp-renderer/package.json | wc -l` → `0`. Release (tag → release.yml → npm) is a separate gated step per Global Constraints.
+Run: `git diff HEAD~5..HEAD -- plugin.toml packages/omp-renderer/package.json host.luau | wc -l` → `0` (host.luau carries `PLUGIN_VERSION` in lockstep — a bump there would slip through a plugin.toml/package.json-only diff). Release (tag → release.yml → npm) is a separate gated step per Global Constraints.
 
 - [ ] **Step 4: Commit (only if Step 2/3 surfaced a fix)**
 

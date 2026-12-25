@@ -41,8 +41,13 @@ surfaces, without changing what the pollers fetch or what the status pill shows.
 1. Exact interval join (CHOSEN): money-scan records `message.provider` per
    entry; host passes current windows' `resetMs` + duration into the scan;
    scan assigns each entry to the window where
-   `resetMs - lenFor(label/durationMs) <= ts < resetMs`. Semantically exact
-   after resets.
+   `resetMs - lenFor(label/durationMs) <= ts < resetMs`. Attribution is
+   exact relative to each provider's own quota-window semantics: for windows
+   without poller-declared `durationMs` (only codex provides one), duration
+   is inferred by the same `lenFor`/`monthlyWindowMs` functions
+   (`lib/windows.luau`) the host and the GO quota poller
+   (`lib/quota_opencode.luau`) already use — MONTH resolves via the
+   anniversary function, not a 30-day approximation.
 2. Rolling per-provider aggregates (rejected): last-5h / last-7d buckets mapped
    to 5hrs/7DAY. Simpler, but includes previous-window spend right after a
    reset and `MONTH -> 30d` is a guess.
@@ -74,6 +79,11 @@ surfaces, without changing what the pollers fetch or what the status pill shows.
 - Verify `lib/money.luau` -> `money-scan.mjs` calling convention can pass
   window boundaries (resetMs + duration per provider/window); if not, fall
   back to Approach 2 and flag it.
-- Confirm `lenFor` MONTH anniversary semantics for GO `MONTH` window.
+- ~~Confirm `lenFor` MONTH anniversary semantics for GO `MONTH` window.~~
+  Resolved (2026-12-25 final review): GO's MONTH duration resolves via
+  `windows.lenFor` → `monthlyWindowMs(resetMs)` in `lib/windows.luau` — the
+  same anniversary function the GO quota poller
+  (`lib/quota_opencode.luau`) uses; attribution is exact relative to the
+  poller's own window semantics.
 - Manual Tern reload verification (no CI covers window.luau/host.luau
   rendering).
