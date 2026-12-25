@@ -254,6 +254,23 @@ test('empty byWindow stays within the 1 MiB cap at the exact boundary', (t) => {
   failed(run(root, { windows }));
 });
 
+test('parsed-but-empty byWindow early return still honors the 1 MiB cap', (t) => {
+  const root = fixture(t);
+  const one = msg('one', 1, 1, asOf);
+  const writeLabel = (label) => writeSession(root, 'repo/session.jsonl', [session(`/${label}`), one]);
+  // The spec parses but yields zero usable windows, so the empty-byWindow
+  // early return pushes `,"byWindow":{}}\n` (17 bytes) in place of the 3-byte
+  // tail. At the exact boundary that 14-byte growth must trip the cap check.
+  const windows = { zai: {} };
+  writeLabel('x');
+  const baseline = run(root);
+  const labelBudget = mib - Buffer.byteLength(baseline.stdout) + 1;
+  const label = '\u03b1'.repeat(Math.floor(labelBudget / 2)) + 'x'.repeat(labelBudget % 2);
+  writeLabel(label);
+  assert.equal(Buffer.byteLength(run(root).stdout), mib);
+  failed(run(root, { windows }));
+});
+
 test('a leaked ASL_WINDOWS in the harness env does not reach a no-spec run', (t) => {
   const root = fixture(t);
   writeSession(root, 'repo/session.jsonl', [session('/private/repo'), msg('one', 2, 20, asOf)]);
@@ -278,8 +295,9 @@ test('malformed ASL_WINDOWS values never fail the scan or emit byWindow', (t) =>
     assert.equal(ledger.byWindow, undefined, `raw ${raw} must not emit byWindow`);
     assert.deepEqual(ledger.day, bucket(2, 20), `raw ${raw} must keep totals`);
   }
-  // Specs that parse but contain no usable window currently behave like the
-  // unusable ones; the pinned fork lives in the windows-shape test below.
+  // Specs that parse but contain no usable window emit `byWindow: {}`
+  // (aligned by b59c90db); only unparseable specs above omit the key. The
+  // pinned fork lives in the windows-shape test below.
   const invalidWindow = result(run(root, { windowsRaw: JSON.stringify({ zai: { '5hrs': {} } }) }));
   assert.deepEqual(invalidWindow.day, bucket(2, 20));
   const unknownProvider = result(run(root, { windowsRaw: JSON.stringify({ 'no-such-provider': { '5hrs': { resetMs, lenMs } } }) }));

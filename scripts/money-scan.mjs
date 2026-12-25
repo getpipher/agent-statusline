@@ -197,7 +197,12 @@ function summarize(db, asOfMs, windowsSpec) {
     // {} (usable input, zero matches); only an unparseable/wrong-shape spec
     // is treated as absent and omits byWindow entirely.
     if (windowsSpec) {
-      chunks.push('},"byWindow":{}}\n');
+      // Undo the pre-seeded tail so the replacement byWindow tail is
+      // cap-checked like every other segment (cf. 5918e97).
+      bytes -= tail.length;
+      const segment = '},"byWindow":{}}\n';
+      if (bytes + Buffer.byteLength(segment) > MAX_STDOUT_BYTES) throw new ScanError('money result too large');
+      chunks.push(segment);
     } else {
       chunks.push(tail);
     }
