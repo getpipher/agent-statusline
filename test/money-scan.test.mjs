@@ -10,10 +10,12 @@ const worker = fileURLToPath(new URL('../scripts/money-scan.mjs', import.meta.ur
 const mib = 1024 * 1024;
 const bucket = (usd, tokens) => ({ usd, tokens });
 const session = (cwd) => ({ type: 'session', cwd });
-const msg = (id, total, totalTokens, timestamp) => ({
-  type: 'message', id, timestamp,
-  message: { role: 'assistant', usage: { totalTokens, cost: { total } } },
-});
+const msg = (id, total, totalTokens, timestamp, provider, model) => {
+  const message = { role: 'assistant', usage: { totalTokens, cost: { total } } };
+  if (provider !== undefined) message.provider = provider;
+  if (model !== undefined) message.model = model;
+  return { type: 'message', id, timestamp, message };
+};
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'private sessions with spaces-'));
@@ -28,7 +30,7 @@ function writeSession(root, path, lines) {
   return file;
 }
 
-function run(root, { time = '2026-12-22T18:27:00.125Z', tz = 'Asia/Kathmandu', advanceOnOpen } = {}) {
+function run(root, { time = '2026-12-22T18:27:00.125Z', tz = 'Asia/Kathmandu', advanceOnOpen, windows } = {}) {
   // The fixture changes only the clock; directory/file reads and SQLite are real.
   const clock = `
     import fs from 'node:fs/promises';
@@ -47,7 +49,9 @@ function run(root, { time = '2026-12-22T18:27:00.125Z', tz = 'Asia/Kathmandu', a
     }
   `;
   return spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(clock)}`, worker, root], {
-    encoding: 'utf8', env: { ...process.env, TZ: tz }, maxBuffer: 16 * mib, timeout: 10_000,
+    encoding: 'utf8',
+    env: windows === undefined ? { ...process.env, TZ: tz } : { ...process.env, TZ: tz, ASL_WINDOWS: JSON.stringify(windows) },
+    maxBuffer: 16 * mib, timeout: 10_000,
   });
 }
 
@@ -192,4 +196,43 @@ test('accepts exactly 1 MiB of UTF-8 stdout but fails atomically one byte over',
   assert.equal(Buffer.byteLength(max.stdout), mib);
   writeLabel(label + 'x');
   failed(run(root));
+});
+
+test('attributes spend by exact interval join, not rolling bucket', (t) => {
+  const root = fixture(t);
+  const resetMs = Date.parse('2026-12-22T18:27:00.125Z');
+  const len = 5 * 3600_000;
+  writeSession(root, 'repo/session.jsonl', [
+    session('/private/repo'),
+    msg('at-start', 1, 10, new Date(resetMs - len).toISOString(), 'zai', 'glm-5'),
+    msg('before', 2, 20, new Date(resetMs - len - 1).toISOString(), 'zai', 'glm-5'),
+    msg('at-reset', 3, 30, new Date(resetMs).toISOString(), 'zai', 'glm-5'),
+    msg('inside', 4, 40, new Date(resetMs - 1000).toISOString(), 'zai', 'glm-5'),
+    msg('unknown', 5, 50, new Date(resetMs - 1000).toISOString(), 'anthropic', 'claude'),
+    msg('no-provider', 6, 60, new Date(resetMs - 1000).toISOString()),
+  ]);
+  const ledger = result(run(root, { windows: { zai: { '5hrs': { resetMs, lenMs: len } } } }));
+  assert.deepEqual(ledger.byWindow, { zai: { '5hrs': bucket(5, 50) } });
+  assert.equal(ledger.repo.usd, 21); // all entries still counted globally
+});
+
+test('maps opencode-go to opencode and drops unknown providers', (t) => {
+  const root = fixture(t);
+  const resetMs = Date.parse('2026-12-22T18:27:00.125Z');
+  writeSession(root, 'repo/session.jsonl', [
+    session('/private/repo'),
+    msg('go', 1, 10, new Date(resetMs - 1000).toISOString(), 'opencode-go', 'deepseek'),
+    msg('other', 2, 20, new Date(resetMs - 1000).toISOString(), 'opencode', 'x'),
+  ]);
+  const ledger = result(run(root, { windows: { opencode: { '5hrs': { resetMs, lenMs: 5 * 3600_000 } } } }));
+  assert.deepEqual(ledger.byWindow, { opencode: { '5hrs': bucket(1, 10) } });
+  assert.equal(ledger.entries, 2);
+});
+
+test('no ASL_WINDOWS still emits valid output without byWindow', (t) => {
+  const root = fixture(t);
+  writeSession(root, 'repo/session.jsonl', [session('/private/repo'), msg('one', 2, 20, asOf)]);
+  const ledger = result(run(root));
+  assert.equal(ledger.byWindow, undefined);
+  assert.deepEqual(ledger.day, bucket(2, 20));
 });
