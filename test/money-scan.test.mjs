@@ -308,6 +308,27 @@ test('spec-shaped values with no usable windows emit an empty byWindow', (t) => 
   }
 });
 
+test('nested windows of one provider aggregate the same entry into both buckets', (t) => {
+  const root = fixture(t);
+  const longReset = Date.parse('2026-12-29T18:27:00.125Z');
+  const shortReset = Date.parse('2026-12-22T23:27:00.125Z');
+  // 5hrs window nested inside the 7DAY window of the same provider.
+  writeSession(root, 'repo/session.jsonl', [
+    session('/private/repo'),
+    msg('both', 4, 40, new Date(shortReset - 1000).toISOString(), 'zai', 'glm-5'),
+    msg('long-only', 2, 20, new Date(shortReset + 3600_000).toISOString(), 'zai', 'glm-5'),
+  ]);
+  const ledger = result(run(root, { windows: { zai: {
+    '5hrs': { resetMs: shortReset, lenMs: 5 * 3600_000 },
+    '7DAY': { resetMs: longReset, lenMs: 7 * 24 * 3600_000 },
+  } } }));
+  // Per-label independent aggregation: no first-match short-circuit.
+  assert.deepEqual(ledger.byWindow, { zai: {
+    '5hrs': windowBucket(4, 40, shortReset),
+    '7DAY': windowBucket(6, 60, longReset),
+  } });
+});
+
 test('usable spec with no matches emits empty byWindow', (t) => {
   const root = fixture(t);
   const resetMs = Date.parse('2026-12-22T18:27:00.125Z');
