@@ -193,7 +193,14 @@ function summarize(db, asOfMs, windowsSpec) {
     }
   }
   if (windows.length === 0) {
-    chunks.push(tail);
+    // A spec that parsed but yielded no usable window still reports byWindow:
+    // {} (usable input, zero matches); only an unparseable/wrong-shape spec
+    // is treated as absent and omits byWindow entirely.
+    if (windowsSpec) {
+      chunks.push('},"byWindow":{}}\n');
+    } else {
+      chunks.push(tail);
+    }
     return chunks.join('');
   }
   const attributed = [];

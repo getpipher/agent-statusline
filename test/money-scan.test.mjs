@@ -31,7 +31,7 @@ function writeSession(root, path, lines) {
   return file;
 }
 
-function run(root, { time = '2026-12-22T18:27:00.125Z', tz = 'Asia/Kathmandu', advanceOnOpen, windows } = {}) {
+function run(root, { time = '2026-12-22T18:27:00.125Z', tz = 'Asia/Kathmandu', advanceOnOpen, windows, windowsRaw } = {}) {
   // The fixture changes only the clock; directory/file reads and SQLite are real.
   const clock = `
     import fs from 'node:fs/promises';
@@ -49,10 +49,10 @@ function run(root, { time = '2026-12-22T18:27:00.125Z', tz = 'Asia/Kathmandu', a
       syncBuiltinESMExports();
     }
   `;
+  // windowsRaw bypasses JSON.stringify to exercise parseWindowsSpec guards.
   const env = { ...process.env, TZ: tz };
-  // Controlled absence: the no-spec branch must not leak the test process's
-  // own ASL_WINDOWS into the worker.
-  if (windows === undefined) delete env.ASL_WINDOWS;
+  if (windowsRaw !== undefined) env.ASL_WINDOWS = windowsRaw;
+  else if (windows === undefined) delete env.ASL_WINDOWS;
   else env.ASL_WINDOWS = JSON.stringify(windows);
   return spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(clock)}`, worker, root], {
     encoding: 'utf8',
@@ -263,6 +263,48 @@ test('a leaked ASL_WINDOWS in the harness env does not reach a no-spec run', (t)
     assert.equal(ledger.byWindow, undefined);
   } finally {
     delete process.env.ASL_WINDOWS;
+  }
+});
+
+test('malformed ASL_WINDOWS values never fail the scan or emit byWindow', (t) => {
+  const root = fixture(t);
+  writeSession(root, 'repo/session.jsonl', [session('/private/repo'), msg('one', 2, 20, asOf)]);
+  const resetMs = Date.parse(asOf) + 3600_000;
+  const lenMs = 5 * 3600_000;
+  // Unusable specs (parse failure, wrong top-level shape) must be equivalent:
+  // exit 0, valid JSON, no byWindow key at all.
+  for (const raw of ['{', '[1,2]', 'null', '"scalar"', '42']) {
+    const ledger = result(run(root, { windowsRaw: raw }));
+    assert.equal(ledger.byWindow, undefined, `raw ${raw} must not emit byWindow`);
+    assert.deepEqual(ledger.day, bucket(2, 20), `raw ${raw} must keep totals`);
+  }
+  // Specs that parse but contain no usable window currently behave like the
+  // unusable ones; the pinned fork lives in the windows-shape test below.
+  const invalidWindow = result(run(root, { windowsRaw: JSON.stringify({ zai: { '5hrs': {} } }) }));
+  assert.deepEqual(invalidWindow.day, bucket(2, 20));
+  const unknownProvider = result(run(root, { windowsRaw: JSON.stringify({ 'no-such-provider': { '5hrs': { resetMs, lenMs } } }) }));
+  assert.deepEqual(unknownProvider.day, bucket(2, 20));
+});
+
+test('spec-shaped values with no usable windows emit an empty byWindow', (t) => {
+  const root = fixture(t);
+  writeSession(root, 'repo/session.jsonl', [session('/private/repo'), msg('one', 2, 20, asOf)]);
+  const resetMs = Date.parse(asOf) + 3600_000;
+  const lenMs = 5 * 3600_000;
+  // A parsed spec object is usable input even when every window inside is
+  // dropped or matches nothing: the scan then reports byWindow: {} rather
+  // than pretending no spec was given.
+  for (const [name, spec] of Object.entries({
+    'unknown providerKey': { 'no-such-provider': { '5hrs': { resetMs, lenMs } } },
+    'missing resetMs': { zai: { '5hrs': { lenMs } } },
+    'string-typed lenMs': { zai: { '5hrs': { resetMs, lenMs: '5h' } } },
+    'non-positive lenMs': { zai: { '5hrs': { resetMs, lenMs: 0 } } },
+    'non-positive resetMs': { zai: { '5hrs': { resetMs: -5, lenMs } } },
+    'zero valid windows': { zai: {} },
+  })) {
+    const ledger = result(run(root, { windowsRaw: JSON.stringify(spec) }));
+    assert.deepEqual(ledger.byWindow, {}, `${name} must emit an empty byWindow`);
+    assert.deepEqual(ledger.day, bucket(2, 20), `${name} must keep totals`);
   }
 });
 
