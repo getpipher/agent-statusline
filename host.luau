@@ -272,6 +272,7 @@ local function panelWindows(snap: any, now: number): any?
 		{ id = "win", head = "Window" },
 		{ id = "usage", head = "Usage" },
 		{ id = "pace", head = "Pace" },
+		{ id = "cost", head = "Cost" },
 		{ id = "resets", head = "Resets" },
 	})
 	local rows: { any } = tern.json.array({})
@@ -293,6 +294,7 @@ local function panelWindows(snap: any, now: number): any?
 						{ ui.span(label .. " " .. w.label, "mono") },
 						ui.meter_cell(math.max(0, math.min(1, w.usagePct / 100)), { 0.7, 0.9 }),
 						{ ui.span(if pace ~= "" then pace else "—", paceTone) },
+						if type(w.usd) == "number" then { ui.span("$" .. format.formatMoney(w.usd) .. (if type(w.tokens) == "number" then " · " .. format.fmtTokens(w.tokens) else ""), "dim") } else {},
 						{ ui.span(format.formatResetAbs(w.resetMs, now), "dim") },
 					}
 				end
