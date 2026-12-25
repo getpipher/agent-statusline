@@ -35,6 +35,12 @@ local function publish()
 	local minutes = config.escalateMinutes
 	snapshot.config = if type(minutes) == "number" and minutes == minutes and minutes ~= math.huge and minutes ~= -math.huge and minutes > 0
 		then { escalateMinutes = minutes } else nil
+	money.attachSpend(snapshot.money and snapshot.money.byWindow, epochMs(), {
+		{ key = "zai", windows = snapshot.zai and snapshot.zai.windows },
+		{ key = "opencode", windows = snapshot.opencode and snapshot.opencode.windows },
+		{ key = "codex", windows = snapshot.codex and snapshot.codex.windows },
+		{ key = "stencil", windows = snapshot.stencil and snapshot.stencil.windows },
+	})
 	if not pcall(tern.kv.set, "asl/snapshot", snapshot) then
 		tern.log.warn("could not publish statusline snapshot")
 	end
@@ -90,6 +96,17 @@ snapshot = {
 	errors = { zai = nil, opencode = nil, deen = nil, money = nil, stencil = nil },
 }
 publish()
+
+-- Feed the money scan the current quota windows so its byWindow totals join
+-- the same intervals the quota pollers report. money owns lenFor/encoding.
+money.setWindows(function()
+	return {
+		{ key = "zai", windows = snapshot.zai and snapshot.zai.windows },
+		{ key = "opencode", windows = snapshot.opencode and snapshot.opencode.windows },
+		{ key = "codex", windows = snapshot.codex and snapshot.codex.windows },
+		{ key = "stencil", windows = snapshot.stencil and snapshot.stencil.windows },
+	}
+end)
 
 zai.start(function(part, err)
 	mergeProvider("zai", part, err)

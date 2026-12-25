@@ -3,7 +3,7 @@ local money = require("../lib/money")
 local elapsed = 0
 local timers, requests, events = {}, {}, {}
 local epochMs = 1795057200000
-local spawnError, decoded, expectedRaw
+local spawnError, decoded, expectedRaw, lastEncoded
 local decodeCalls = 0
 local panes = { { program = "sh", cwd = "/another/repo" }, { program = "omp", cwd = "/projects/my-repo/" } }
 local moduleEnv = getfenv(money.start)
@@ -20,11 +20,24 @@ moduleEnv.tern = {
 		end
 		if raw == "malformed" then error("private diagnostic", 0) end
 		return decoded
+	end, encode = function(value)
+		lastEncoded = value
+		return "encoded"
 	end },
 	process = { spawn = function(argv, opts)
 		assert(argv[1] == "node" and argv[2] == "/test/agent-statusline/scripts/money-scan.mjs")
 		assert(argv[3] == "/test/home/.omp/agent/sessions" and #argv == 3)
 		assert(opts.split == "chunks")
+		assert(opts.env == nil or (type(opts.env) == "table" and type(opts.env.ASL_WINDOWS) == "string"), "ASL_WINDOWS env must be a string when present")
+		if opts.env then
+			local spec = lastEncoded
+			assert(type(spec) == "table", "ASL_WINDOWS must encode a windows spec table")
+			for _, labels in spec do
+				for _, win in labels do
+					assert(type(win.resetMs) == "number" and type(win.lenMs) == "number", "window spec entries need numeric resetMs/lenMs")
+				end
+			end
+		end
 		for _, prior in requests do
 			assert(not prior.live, "new worker started while a prior worker was still running")
 		end
@@ -88,6 +101,7 @@ local function fixture()
 		d30 = { usd = 14, tokens = 180 },
 		byRepo = { ["my-repo"] = { usd = 20, tokens = 600 }, ["repo"] = { usd = 16, tokens = 300 } },
 		sub = 9, entries = 42, asOfMs = now - 200, dayEndsMs = now + 3600000,
+		byWindow = { zai = { ["5hrs"] = { usd = 3.5, tokens = 120 } }, opencode = { MONTH = { usd = 1, tokens = 2 } } },
 	}
 end
 
@@ -97,6 +111,9 @@ local function expectFailure(index)
 	assert(not string.find(result.err, "private diagnostic", 1, true), "private error text reached the host")
 	return result.err
 end
+money.setWindows(function()
+	return { { key = "zai", windows = { { label = "5hrs", resetMs = epochMs + 3600000 } } } }
+end)
 
 money.start(function(part, err)
 	events[#events + 1] = { patch = part, err = err }
@@ -125,6 +142,7 @@ exit(1, 0)
 local result = events[1]
 local patch = result and result.patch
 assert(patch and not result.err and #events == 1, "completed valid scan must publish exactly once")
+assert(patch.byWindow.zai["5hrs"].usd == 3.5 and patch.byWindow.opencode.MONTH.tokens == 2, "byWindow must survive readPatch")
 assert(patch.repoName == "my-repo" and patch.repo.usd == 20 and patch.byRepo.repo.tokens == 300, "keep pane-scoped REPO and all repo totals")
 assert(patch.day.tokens == 100 and patch.d7.usd == 10 and patch.d30.tokens == 180 and patch.sub == 9 and patch.entries == 42)
 assert(patch.asOfMs == epochMs + 300 and patch.dayEndsMs == epochMs + 3600500, "freshness stamps must survive without projection or rounding")
@@ -185,6 +203,7 @@ for _, invalidate in {
 	function(part) part.asOfMs = nil end,
 	function(part) part.byRepo.repo.tokens = math.huge end,
 	function(part) part.d30 = nil end,
+	function(part) part.byWindow = { zai = { ["5hrs"] = { usd = "x", tokens = 1 } } } end,
 } do
 	decoded = fixture()
 	invalidate(decoded)
@@ -225,4 +244,10 @@ money.start(function() error("stopped worker published", 0) end)
 advance(2 * 600000)
 assert(#requests == last and #events == retry, "a stopped poller must ignore late callbacks and never re-arm")
 
-print("Money poll lifecycle passed")
+-- attachSpend: fresh windows get spend, expired windows keep no usd/tokens keys.
+local fresh = { label = "5hrs", resetMs = epochMs + 3600000 }
+local expired = { label = "5hrs", resetMs = epochMs - 1 }
+money.attachSpend(fixture().byWindow, epochMs, { { key = "zai", windows = { fresh, expired } } })
+assert(fresh.usd == 3.5 and fresh.tokens == 120, "fresh window must attach byWindow spend")
+assert(expired.usd == nil and expired.tokens == nil, "expired window must not attach spend")
+money.attachSpend(nil, epochMs, { { key = "zai", windows = { { label = "5hrs", resetMs = epochMs + 1 } } } })
