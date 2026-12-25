@@ -250,7 +250,11 @@ local expired = { label = "5hrs", resetMs = epochMs - 1 }
 money.attachSpend(fixture().byWindow, epochMs, { { key = "zai", windows = { fresh, expired } } })
 assert(fresh.usd == 3.5 and fresh.tokens == 120, "fresh window must attach byWindow spend")
 assert(expired.usd == nil and expired.tokens == nil, "expired window must not attach spend")
-money.attachSpend(nil, epochMs, { { key = "zai", windows = { { label = "5hrs", resetMs = epochMs + 1 } } } })
+local nilCase = { label = "5hrs", resetMs = epochMs + 3600000 }
+money.attachSpend(fixture().byWindow, epochMs, { { key = "zai", windows = { nilCase } } })
+assert(nilCase.usd == 3.5 and nilCase.tokens == 120, "nil-byWindow case must start attached")
+money.attachSpend(nil, epochMs, { { key = "zai", windows = { nilCase } } })
+assert(nilCase.usd == nil and nilCase.tokens == nil, "nil byWindow must clear previously attached spend")
 
 -- Repeated publish against the same window table must clear spend once the
 -- window expires or a later scan drops its label.

@@ -38,12 +38,12 @@ end
 -- Attach scan byWindow spend onto live quota windows. Mutates window tables
 -- in place; expired or unmatched windows get no usd/tokens keys at all.
 function M.attachSpend(byWindow: any, now: number, providers: { { key: string, windows: { any } } }): ()
-	if type(byWindow) ~= "table" or type(providers) ~= "table" then
+	if type(providers) ~= "table" then
 		return
 	end
 	for _, provider in providers do
 		if type(provider) == "table" and type(provider.key) == "string" and type(provider.windows) == "table" then
-			local labels = byWindow[provider.key]
+			local labels = if type(byWindow) == "table" then byWindow[provider.key] else nil
 			for _, w in provider.windows do
 				if type(w) == "table" then
 					-- Clear first: re-publishes reuse the same window tables, so a
