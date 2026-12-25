@@ -18,6 +18,8 @@ local windowsSource: (() -> { { key: string, windows: { any }? } }?)? = nil
 local inFlight: { watchdog: any, child: any, chunks: { string } }? = nil
 local stopped = false
 local pollTimer: any = nil
+local pendingRequest = false
+local REQUEST_DELAY_MS = 1000
 
 local function finite(v: any): boolean
 	return type(v) == "number" and v > -math.huge and v < math.huge
@@ -228,8 +230,15 @@ local function poll()
 			return -- a late callback must not settle a new attempt
 		end
 		retireAttempt(killChild)
+		-- Issue #51: a re-poll requested while this scan was in flight must
+		-- run right after it retires, not a full cycle later.
+		local delay = POLL_MS
+		if pendingRequest then
+			pendingRequest = false
+			delay = REQUEST_DELAY_MS
+		end
 		local nextTimer: any
-		nextTimer = tern.timer(POLL_MS, function()
+		nextTimer = tern.timer(delay, function()
 			if pollTimer == nextTimer then
 				pollTimer = nil
 				poll()
@@ -286,6 +295,33 @@ local function poll()
 		local missing = type(childOrError) == "string" and string.find(childOrError, "(os error 2)", 1, true) ~= nil
 		finish(nil, if missing then "install Node 24 for money" else "cannot start money scan; check Node 24", false)
 	end
+end
+
+-- A quota patch can land with windows while the startup scan (which cannot
+-- see them yet) is running. While a scan is in flight, flag a short-delay
+-- re-poll: the flag survives the in-flight guard and is consumed in
+-- finish(). Idle, just replace the outstanding cadence timer directly —
+-- the flag must stay clear or finish would schedule a duplicate poll.
+function M.requestPoll()
+	if inFlight ~= nil then
+		pendingRequest = true
+		return
+	end
+	if stopped or onPart == nil then
+		return
+	end
+	if pollTimer then
+		pollTimer:cancel()
+		pollTimer = nil
+	end
+	local nextTimer: any
+	nextTimer = tern.timer(REQUEST_DELAY_MS, function()
+		if pollTimer == nextTimer then
+			pollTimer = nil
+			poll()
+		end
+	end)
+	pollTimer = nextTimer
 end
 
 function M.setWindows(source: (() -> { { key: string, windows: { any }? } }?)?)

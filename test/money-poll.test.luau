@@ -226,6 +226,55 @@ for _, invalidate in {
 	expectFailure(#requests)
 end
 
+-- Issue #51: requestPoll while a scan is in flight must survive the
+-- in-flight guard — the next poll runs ~1s after the scan retires.
+local R = #requests
+decoded = fixture()
+money.refresh()
+advance(0)
+assert(#requests == R + 1, "refresh must launch a worker for the race test")
+money.requestPoll()
+assert(#requests == R + 1, "requestPoll must not stack a second child while one is in flight")
+reply(R + 1, 0)
+advance(999)
+assert(#requests == R + 1, "requested re-poll must not wait the full cadence")
+advance(1)
+assert(#requests == R + 2, "requested re-poll must run ~1s after the in-flight scan retires")
+-- The pending flag must have cleared: a further request schedules another
+-- quick poll, and without it the cycle returns to POLL_MS.
+money.requestPoll()
+reply(R + 2, 0)
+advance(999)
+assert(#requests == R + 2, "second request must also take the short path")
+advance(1)
+assert(#requests == R + 3, "second request must run after the re-poll retires")
+reply(R + 3, 0)
+advance(179999)
+assert(#requests == R + 3, "pendingRequest must be cleared after consumption")
+advance(1)
+assert(#requests == R + 4, "normal cadence must resume after requests are consumed")
+reply(R + 4, 0)
+
+-- Idle requestPoll: no scan in flight — replaces the outstanding cadence
+-- timer with a short one, and the canceled cadence must not double-spawn.
+money.requestPoll()
+advance(999)
+assert(#requests == R + 4, "idle request must wait its short delay, not fire instantly")
+advance(1)
+assert(#requests == R + 5, "idle requestPoll must spawn promptly instead of waiting POLL_MS")
+advance(180000)
+assert(#requests == R + 5, "the replaced cadence timer must not fire a second spawn")
+reply(R + 5, 0)
+
+-- No request made: the cycle after finish stays at POLL_MS (unchanged).
+reply(R + 5, 0)
+advance(179999)
+assert(#requests == R + 5, "normal cycle must stay at POLL_MS without a pending request")
+advance(1)
+assert(#requests == R + 6, "normal cycle must still re-arm at POLL_MS")
+decoded = fixture()
+reply(R + 6, 0)
+
 spawnError = "private diagnostic (os error 2)"
 money.refresh()
 advance(0)

@@ -46,6 +46,24 @@ local function publish()
 	end
 end
 
+local requestedWindowsPoll = false
+
+-- Issue #51: the startup money scan runs before any quota poller has
+-- delivered windows, so its byWindow section is empty for a full cycle.
+-- When the first quota patch carrying a usable window lands and the money
+-- section still lacks byWindow, request a short-delay money re-poll.
+local function patchHasWindows(patch: any): boolean
+	if type(patch) ~= "table" or type(patch.windows) ~= "table" then
+		return false
+	end
+	for _, w in patch.windows do
+		if type(w) == "table" and type(w.label) == "string" and type(w.resetMs) == "number" and w.resetMs == w.resetMs and w.resetMs > 0 then
+			return true
+		end
+	end
+	return false
+end
+
 local function mergeProvider(name: string, patch: any, err: string?)
 	if snapshot == nil then
 		return
@@ -54,6 +72,10 @@ local function mergeProvider(name: string, patch: any, err: string?)
 		snapshot[name] = patch
 	end
 	snapshot.errors[name] = err
+	if not requestedWindowsPoll and patchHasWindows(patch) and snapshot.money ~= nil and snapshot.money.byWindow == nil then
+		requestedWindowsPoll = true
+		money.requestPoll()
+	end
 	publish()
 end
 
