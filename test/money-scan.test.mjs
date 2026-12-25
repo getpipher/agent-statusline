@@ -262,6 +262,22 @@ test('usable spec with no matches emits empty byWindow', (t) => {
   assert.equal(ledger.repo.usd, 3);
 });
 
+test('drops spec windows with non-positive lenMs or resetMs', (t) => {
+  const root = fixture(t);
+  const resetMs = Date.parse('2026-12-22T18:27:00.125Z');
+  writeSession(root, 'repo/session.jsonl', [
+    session('/private/repo'),
+    msg('inside', 4, 40, new Date(resetMs - 1000).toISOString(), 'zai', 'glm-5'),
+  ]);
+  const ledger = result(run(root, { windows: { zai: {
+    '5hrs': { resetMs, lenMs: 5 * 3600_000 },
+    'zero-len': { resetMs, lenMs: 0 },
+    'neg-reset': { resetMs: -5, lenMs: 3600_000 },
+  } } }));
+  // The host filters len > 0 and resetMs > 0 in windowsEnv; the scanner is the last gate.
+  assert.deepEqual(ledger.byWindow, { zai: { '5hrs': windowBucket(4, 40, resetMs) } });
+});
+
 test('no ASL_WINDOWS still emits valid output without byWindow', (t) => {
   const root = fixture(t);
   writeSession(root, 'repo/session.jsonl', [session('/private/repo'), msg('one', 2, 20, asOf)]);

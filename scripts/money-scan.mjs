@@ -184,7 +184,10 @@ function summarize(db, asOfMs, windowsSpec) {
       const rawProviders = Object.keys(PROVIDER_KEYS).filter((raw) => PROVIDER_KEYS[raw] === providerKey);
       if (rawProviders.length === 0) continue;
       for (const [label, window] of Object.entries(labels)) {
-        if (window === null || typeof window !== 'object' || !Number.isFinite(window.resetMs) || !Number.isFinite(window.lenMs)) continue;
+        if (window === null || typeof window !== 'object'
+          || !Number.isFinite(window.resetMs) || !Number.isFinite(window.lenMs)
+          // The host filters len > 0 and resetMs > 0 in windowsEnv; the scanner is the last gate.
+          || window.resetMs <= 0 || window.lenMs <= 0) continue;
         windows.push({ providerKey, label, rawProviders, startMs: window.resetMs - window.lenMs, resetMs: window.resetMs });
       }
     }
