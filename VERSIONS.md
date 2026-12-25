@@ -8,8 +8,8 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 
 | Surface | Version | Source of truth | How it ships |
 |---|---|---|---|
-| omp renderer (`asl` in omp pane) | **0.2.31** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
-| Tern plugin (`asl` in Tern panel) | **0.2.31** | `plugin.toml:4` + `host.luau:145` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
+| omp renderer (`asl` in omp pane) | **0.2.32** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
+| Tern plugin (`asl` in Tern panel) | **0.2.32** | `plugin.toml:4` + `host.luau:145` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
 | Repo root package | 0.1.0 (dead) | `package.json` (`"private"`) | Never published; ignore |
 
 
@@ -17,6 +17,8 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 **Status 2026-12-25: 0.2.26 re-pinned — omp 19.8.12 → 19.8.14 and Tern 1.0.3 → 1.0.4 (verdict COMPATIBLE, zero code changes; see §3).**
 
 **Status 2026-12-25: 0.2.29 — rename omp pass display label to "stencil" + round quota percents to whole percents. (0.2.28 shipped the label rename only; its render.ts windowSeg printed raw fractional percents.) Pins unchanged (omp 19.8.14 / Tern 1.0.4).**
+
+**Status 2026-12-25: 0.2.32 RELEASED — codex provider-map fix (`3733413`): money-scan maps raw `openai-codex` session provider id → codex quota snapshot key, surfacing codex spend; lockstep bump only, no re-pin; pins stay omp 19.8.14 / Tern 1.0.4. Release run 51750266938 passed on the tagged commit (tag guard ✓, typecheck + tests ✓, Publish ✓); npm 0.2.32 resolved (~3 min lag); host install verified; Tern snapshot deployed to `agent-statusline-v0.2.32` + `.path` flip + reload (banner 0.2.32); live kv byWindow shows codex {5hrs, 7DAY} with usd/tokens.**
 
 **Status 2026-12-25: 0.2.31 RELEASED — per-window spend (PR #49, merge `b3cc518`): lockstep bump only, no re-pin; pins stay omp 19.8.14 / Tern 1.0.4. Release run 51718518549 passed on the tagged commit (tag guard ✓, typecheck + tests ✓, Publish ✓); npm 0.2.31 resolved (~2 min lag); host install verified.**
 **Status 2026-12-25: 0.2.30 — Status Panel (host.luau `panelWindows`) renders stencil quota rows after codex, gated by `stencil.fresh` (6-min fetchedMs, matching window.luau/renderer). Pins unchanged (omp 19.8.14 / Tern 1.0.4).**
