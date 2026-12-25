@@ -44,9 +44,15 @@ function M.attachSpend(byWindow: any, now: number, providers: { { key: string, w
 	for _, provider in providers do
 		if type(provider) == "table" and type(provider.key) == "string" and type(provider.windows) == "table" then
 			local labels = byWindow[provider.key]
-			if type(labels) == "table" then
-				for _, w in provider.windows do
-					if type(w) == "table" and type(w.label) == "string" and type(w.resetMs) == "number" and w.resetMs > now then
+			for _, w in provider.windows do
+				if type(w) == "table" then
+					-- Clear first: re-publishes reuse the same window tables, so a
+					-- previously attached value must not survive expiry or a
+					-- later scan that drops the label.
+					w.usd = nil
+					w.tokens = nil
+					if type(labels) == "table" and type(w.label) == "string"
+						and type(w.resetMs) == "number" and w.resetMs > now then
 						local bucket = labels[w.label]
 						if validBucket(bucket) then
 							w.usd = bucket.usd

@@ -251,3 +251,19 @@ money.attachSpend(fixture().byWindow, epochMs, { { key = "zai", windows = { fres
 assert(fresh.usd == 3.5 and fresh.tokens == 120, "fresh window must attach byWindow spend")
 assert(expired.usd == nil and expired.tokens == nil, "expired window must not attach spend")
 money.attachSpend(nil, epochMs, { { key = "zai", windows = { { label = "5hrs", resetMs = epochMs + 1 } } } })
+
+-- Repeated publish against the same window table must clear spend once the
+-- window expires or a later scan drops its label.
+local reused = { label = "5hrs", resetMs = epochMs + 3600000 }
+money.attachSpend(fixture().byWindow, epochMs, { { key = "zai", windows = { reused } } })
+assert(reused.usd == 3.5 and reused.tokens == 120, "first attach must set spend")
+money.attachSpend(fixture().byWindow, epochMs + 3600000, { { key = "zai", windows = { reused } } })
+assert(reused.usd == nil and reused.tokens == nil, "re-publish after expiry must clear spend")
+money.attachSpend(fixture().byWindow, epochMs, { { key = "zai", windows = { reused } } })
+assert(reused.usd == 3.5, "re-attach before expiry must restore spend")
+money.attachSpend({ zai = {} }, epochMs, { { key = "zai", windows = { reused } } })
+assert(reused.usd == nil and reused.tokens == nil, "dropped label must clear spend")
+money.attachSpend({}, epochMs, { { key = "zai", windows = { reused } } })
+assert(reused.usd == nil and reused.tokens == nil, "missing provider must clear spend")
+
+print("Money poll lifecycle passed")
