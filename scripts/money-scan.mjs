@@ -10,7 +10,7 @@ const TOKEN_PARTS = ['input', 'output', 'cacheRead', 'cacheWrite'];
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const isoStamp = /^(\d{4})-(\d\d)-(\d\d)(?:[Tt ](\d\d):(\d\d)(?::(\d\d))?(?:\.(\d+))?(?:[Zz]|([+-])(\d\d):?(\d\d?))?)?$/;
 
-const PROVIDER_KEYS = { stencil: 'stencil', zai: 'zai', codex: 'codex', 'opencode-go': 'opencode' };
+const PROVIDER_KEYS = { stencil: 'stencil', zai: 'zai', codex: 'codex', 'openai-codex': 'codex', 'opencode-go': 'opencode' };
 
 function parseWindowsSpec() {
   const raw = process.env.ASL_WINDOWS;

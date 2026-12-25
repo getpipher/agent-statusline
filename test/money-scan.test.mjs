@@ -236,6 +236,17 @@ test('maps opencode-go to opencode and drops unknown providers', (t) => {
   assert.equal(ledger.entries, 2);
 });
 
+test('maps openai-codex to codex', (t) => {
+  const root = fixture(t);
+  const resetMs = Date.parse('2026-12-22T18:27:00.125Z');
+  writeSession(root, 'repo/session.jsonl', [
+    session('/private/repo'),
+    msg('codex', 3, 30, new Date(resetMs - 1000).toISOString(), 'openai-codex', 'gpt-5'),
+  ]);
+  const ledger = result(run(root, { windows: { codex: { '5hrs': { resetMs, lenMs: 5 * 3600_000 } } } }));
+  assert.deepEqual(ledger.byWindow, { codex: { '5hrs': windowBucket(3, 30, resetMs) } });
+});
+
 test('empty byWindow stays within the 1 MiB cap at the exact boundary', (t) => {
   const root = fixture(t);
   const one = msg('one', 1, 1, asOf);
