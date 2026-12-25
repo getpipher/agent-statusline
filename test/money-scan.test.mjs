@@ -49,9 +49,14 @@ function run(root, { time = '2026-12-22T18:27:00.125Z', tz = 'Asia/Kathmandu', a
       syncBuiltinESMExports();
     }
   `;
+  const env = { ...process.env, TZ: tz };
+  // Controlled absence: the no-spec branch must not leak the test process's
+  // own ASL_WINDOWS into the worker.
+  if (windows === undefined) delete env.ASL_WINDOWS;
+  else env.ASL_WINDOWS = JSON.stringify(windows);
   return spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(clock)}`, worker, root], {
     encoding: 'utf8',
-    env: windows === undefined ? { ...process.env, TZ: tz } : { ...process.env, TZ: tz, ASL_WINDOWS: JSON.stringify(windows) },
+    env,
     maxBuffer: 16 * mib, timeout: 10_000,
   });
 }
@@ -247,6 +252,18 @@ test('empty byWindow stays within the 1 MiB cap at the exact boundary', (t) => {
   writeLabel(label);
   assert.equal(Buffer.byteLength(run(root).stdout), mib);
   failed(run(root, { windows }));
+});
+
+test('a leaked ASL_WINDOWS in the harness env does not reach a no-spec run', (t) => {
+  const root = fixture(t);
+  writeSession(root, 'repo/session.jsonl', [session('/private/repo'), msg('one', 2, 20, asOf)]);
+  process.env.ASL_WINDOWS = JSON.stringify({ zai: { '5hrs': { resetMs: Date.parse(asOf) + 3600_000, lenMs: 5 * 3600_000 } } });
+  try {
+    const ledger = result(run(root));
+    assert.equal(ledger.byWindow, undefined);
+  } finally {
+    delete process.env.ASL_WINDOWS;
+  }
 });
 
 test('usable spec with no matches emits empty byWindow', (t) => {
