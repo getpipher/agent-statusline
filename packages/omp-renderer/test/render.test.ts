@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSnapshot, snapshotPath, configPath, createSnapshotReader, parseRotateConfig } from "../src/read.ts";
-import { renderRows, heat, paceFromOverSec, rotateOn, resetRotationState, providerFresh, type SlTheme } from "../src/render.ts";
+import { renderRows, heat, paceFromOverSec, rotateOn, resetRotationState, providerFresh, degradedLine, type SlTheme } from "../src/render.ts";
 import { currentRepoName } from "../src/index.ts";
 import { getSessionAccentHex, nameToHash } from "../src/accent.ts";
 import type { AslSnapshot } from "../src/read.ts";
@@ -669,4 +669,38 @@ test("reader: config.json mtime poll feeds rotate() into renders", () => {
   reader.poll();
   assert.deepEqual(reader.rotate(), {});
   rmSync(dir, { recursive: true, force: true });
+});
+
+const stencilFixture = {
+  fetchedMs: NOW,
+  windows: [
+    { label: "5hrs", usagePct: 25, elapsedPct: 60, paceOverSec: -6300, resetMs: NOW + 7_200_000 },
+    { label: "7DAY", usagePct: 0, elapsedPct: 10, paceOverSec: -60480, resetMs: NOW + 544_320_000 },
+  ],
+};
+
+test("pass renders both quota windows when fresh", () => {
+  const input = parseSnapshot(JSON.stringify({ "asl/snapshot": { ...snap, updatedMs: NOW, stencil: stencilFixture } }));
+  assert.ok(input?.stencil);
+  resetRotationState();
+  renderRows(input, { theme, now: NOW - 10_000 });
+  renderRows(input, { theme, now: NOW - 5_000 });
+  const rows = renderRows(input, { theme, now: NOW }).filter((line) => line.includes("pass"));
+  assert.equal(rows.length, 2);
+  assert.match(rows[0], /5hrs 25%\/60%/);
+  assert.match(rows[1], /7DAY 0%\/10%/);
+});
+
+test("pass degrades when errored and disappears when rotStencil is off", () => {
+  const errInput = parseSnapshot(JSON.stringify({ "asl/snapshot": { ...snap, stencil: stencilFixture, errors: { stencil: "stencil no key" } } }));
+  assert.ok(errInput);
+  assert.equal(errInput.errors?.stencil, "stencil no key");
+  const line = degradedLine(theme, "pass", errInput.stencil, errInput.errors?.stencil, NOW, null);
+  assert.match(line, /pass/);
+  assert.match(line, /stencil no key/);
+  const off = parseRotateConfig(JSON.stringify({ rotStencil: false }));
+  assert.equal(off.stencil, false);
+  resetRotationState();
+  const lines = renderRows(errInput, { theme, now: NOW + 10_000, rotate: off });
+  assert.equal(lines.some((l) => l.includes("pass")), false);
 });

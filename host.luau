@@ -9,6 +9,7 @@
 local zai = require("./lib/quota_zai")
 local opencode = require("./lib/quota_opencode")
 local codex = require("./lib/quota_codex")
+local stencil = require("./lib/quota_stencil")
 local deen = require("./lib/deen")
 local money = require("./lib/money")
 local moneyView = require("./lib/money_view")
@@ -84,8 +85,9 @@ snapshot = {
 	money = seedMoney(), -- bridge a recent completed scan across reload
 	zai = nil,
 	opencode = nil,
+	stencil = nil,
 	deen = nil,
-	errors = { zai = nil, opencode = nil, deen = nil, money = nil },
+	errors = { zai = nil, opencode = nil, deen = nil, money = nil, stencil = nil },
 }
 publish()
 
@@ -94,6 +96,9 @@ zai.start(function(part, err)
 end)
 opencode.start(function(part, err)
 	mergeProvider("opencode", part, err)
+end)
+stencil.start(function(part, err)
+	mergeProvider("stencil", part, err)
 end)
 codex.start(function(part, err)
 	if err and not codex.fresh(snapshot.codex, epochMs()) then
@@ -118,6 +123,7 @@ local function pollRefreshRequest()
 		lastRefreshHandled = v
 		zai.refresh()
 		opencode.refresh()
+		stencil.refresh()
 		codex.refresh()
 		deen.refresh()
 		money.refresh()
@@ -142,7 +148,7 @@ end)
 -- ── panel block (plugin.agent-statusline.panel) ─────────────────────────
 -- Freshness = at render (open/focus): view reads tern.kv fresh every call.
 -- The compact surfaces (segments + widget) are the live ones.
-local PLUGIN_VERSION = "0.2.26" -- keep in sync with plugin.toml + renderer package.json (lockstep enforced by release.yml tag guard)
+local PLUGIN_VERSION = "0.2.27" -- keep in sync with plugin.toml + renderer package.json (lockstep enforced by release.yml tag guard)
 local ternVersion: string? = nil
 
 -- Probe the tern version once for the footer; omit the segment when the

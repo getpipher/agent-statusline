@@ -6,11 +6,11 @@
 -- refreshes chrome on every tick, and rotates the status bar one notch per
 -- tick (5 s cadence) through prayer · every money window (REPO pane-scoped
 -- to the focused pane's cwd; DAY/7DAY/30DAY global) · every quota window of
--- ALL providers with quota data (zai → GO → codex, fixed order).
+-- ALL providers with quota data (zai → GO → codex → pass, fixed order).
 -- Rotation is NOT gated by the focused pane's model: every active
 -- subscription with quota data participates, one notch per tick. Per-provider
 -- participation is set via the Rotate Subs palette command (config keys
--- rotZai/rotOpen/rotCodex, default on); every provider additionally degrades
+-- rotZai/rotOpen/rotCodex/rotStencil, default on); every provider additionally degrades
 -- to a one-line reason row while its snapshot is stale (6-min fetchedMs gate).
 local format = require("./lib/format")
 local windows = require("./lib/windows")
@@ -27,23 +27,26 @@ local segMoneyRest: { any } = tern.json.array({})
 local segZaiSlots: { any } = tern.json.array({})
 local segOpenSlots: { any } = tern.json.array({})
 local segCodexSlots: { any } = tern.json.array({})
+local segPassSlots: { any } = tern.json.array({})
 local widgetMoneyRest: { any } = tern.json.array({})
 local widgetZaiRows: { any } = tern.json.array({})
 local widgetOpenRows: { any } = tern.json.array({})
 local widgetCodexRows: { any } = tern.json.array({})
+local widgetPassRows: { any } = tern.json.array({})
 local widgetPrayerRow: any? = nil
 local widgetZaiBar: any? = nil -- { value, text }
 local widgetOpenBar: any? = nil
 local widgetCodexBar: any? = nil
+local widgetPassBar: any? = nil
 local widgetDigest: string? = nil
 local visibleMoney: any = nil
 local snapshot: any = nil
 -- Per-provider rotation participation (Rotate Subs palette command, config
--- keys rotZai/rotOpen/rotCodex; nil/missing = on). Hydrated only in timer
+-- keys rotZai/rotOpen/rotCodex/rotStencil; nil/missing = on). Hydrated only in timer
 -- callbacks and the palette command — formatters read it pure.
-local rotateCfg = { zai = true, opencode = true, codex = true }
+local rotateCfg = { zai = true, opencode = true, codex = true, stencil = true }
 -- One widget-group entry per enabled provider with rows, fixed order
--- zai → GO → codex: the widget bar and rows index the SAME group so a single
+-- zai → GO → codex → pass: the widget bar and rows index the SAME group so a single
 -- 5 s notch shows one provider's data in both the pill and the card.
 local widgetGroups: { any } = tern.json.array({})
 
@@ -408,7 +411,21 @@ local function rebuild()
 		widgetCodexBar = nil
 	end
 
-	-- Rebuild widget groups in the fixed rotation order zai → GO → codex;
+	if enabled("stencil") and quotaFresh(snapshot.stencil, now) then
+		segPassSlots = quotaSlots("pass", snapshot.stencil)
+		widgetPassRows = windowRowsFrom("pass", snapshot.stencil, now)
+		widgetPassBar = barFrom(snapshot.stencil)
+	elseif enabled("stencil") and ((errors ~= nil and errors.stencil ~= nil) or (type(snapshot.stencil) == "table" and type(snapshot.stencil.windows) == "table" and #snapshot.stencil.windows > 0)) then
+		segPassSlots = degradedSlots("pass", snapshot.stencil, errors and errors.stencil, now)
+		widgetPassRows = tern.json.array({ degradedRow("pass", snapshot.stencil, errors and errors.stencil, now) })
+		widgetPassBar = nil
+	else
+		segPassSlots = tern.json.array({})
+		widgetPassRows = tern.json.array({})
+		widgetPassBar = nil
+	end
+
+	-- Rebuild widget groups in the fixed rotation order zai → GO → codex → pass;
 	-- providers with no rows contribute no group (nothing to show).
 	widgetGroups = tern.json.array({})
 	if #widgetZaiRows > 0 then
@@ -419,6 +436,9 @@ local function rebuild()
 	end
 	if #widgetCodexRows > 0 then
 		widgetGroups[#widgetGroups + 1] = { rows = widgetCodexRows, bar = widgetCodexBar }
+	end
+	if #widgetPassRows > 0 then
+		widgetGroups[#widgetGroups + 1] = { rows = widgetPassRows, bar = widgetPassBar }
 	end
 end
 
@@ -443,6 +463,9 @@ local function statusCandidates(pane: any?): { any }
 		candidates[#candidates + 1] = s
 	end
 	for _, s in segCodexSlots do
+		candidates[#candidates + 1] = s
+	end
+	for _, s in segPassSlots do
 		candidates[#candidates + 1] = s
 	end
 	return candidates
@@ -702,36 +725,49 @@ tern.command({
 						cx3:toast("error", "codex needs on or off")
 						return
 					end
-					if zv ~= nil then
-						rotateCfg.zai = zv
-					end
-					if ov ~= nil then
-						rotateCfg.opencode = ov
-					end
-					if cv ~= nil then
-						rotateCfg.codex = cv
-					end
-					-- Merge the booleans into the flat config so the keys survive
-					-- other Config writes, then persist through the file bridge.
-					local cfg: any = bridge.readConfig()
-					cfg.rotZai = rotateCfg.zai
-					cfg.rotOpen = rotateCfg.opencode
-					cfg.rotCodex = rotateCfg.codex
-					local landed = bridge.storeConfig(cfg)
-					rebuild()
-					tern.chrome.refresh()
-					local summary = "Rotation — zai "
-						.. state(rotateCfg.zai)
-						.. " · GO "
-						.. state(rotateCfg.opencode)
-						.. " · codex "
-						.. state(rotateCfg.codex)
-					if landed then
-						cx3:toast("success", summary)
-					else
-						-- In-VM state is already applied above; only persistence failed.
-						cx3:toast("error", "Rotate storage failed — no channel landed")
-					end
+					cx3:prompt({ placeholder = "pass in rotation? on/off (now: " .. state(rotateCfg.stencil) .. ")" }):next(function(p, _e4, cx4)
+						local pv, bad4 = parseToggle(p)
+						if bad4 then
+							cx4:toast("error", "pass needs on or off")
+							return
+						end
+						if zv ~= nil then
+							rotateCfg.zai = zv
+						end
+						if ov ~= nil then
+							rotateCfg.opencode = ov
+						end
+						if cv ~= nil then
+							rotateCfg.codex = cv
+						end
+						if pv ~= nil then
+							rotateCfg.stencil = pv
+						end
+						-- Merge the booleans into the flat config so the keys survive
+						-- other Config writes, then persist through the file bridge.
+						local cfg: any = bridge.readConfig()
+						cfg.rotZai = rotateCfg.zai
+						cfg.rotOpen = rotateCfg.opencode
+						cfg.rotCodex = rotateCfg.codex
+						cfg.rotStencil = rotateCfg.stencil
+						local landed = bridge.storeConfig(cfg)
+						rebuild()
+						tern.chrome.refresh()
+						local summary = "Rotation — zai "
+							.. state(rotateCfg.zai)
+							.. " · GO "
+							.. state(rotateCfg.opencode)
+							.. " · codex "
+							.. state(rotateCfg.codex)
+							.. " · pass "
+							.. state(rotateCfg.stencil)
+						if landed then
+							cx4:toast("success", summary)
+						else
+							-- In-VM state is already applied above; only persistence failed.
+							cx4:toast("error", "Rotate storage failed — no channel landed")
+						end
+					end)
 				end)
 			end)
 		end)
@@ -824,7 +860,7 @@ local function watcher(_cx: any?)
 	-- nil/missing keeps the current value (default on); "off"/false disable.
 	local okC, cfg = pcall(bridge.readConfig)
 	if okC and type(cfg) == "table" then
-		local cfgKeys: { [string]: string } = { zai = "rotZai", opencode = "rotOpen", codex = "rotCodex" }
+		local cfgKeys: { [string]: string } = { zai = "rotZai", opencode = "rotOpen", codex = "rotCodex", stencil = "rotStencil" }
 		for p, key in cfgKeys do
 			local v = cfg[key]
 			if v ~= nil then
