@@ -151,4 +151,11 @@ assert(tick ~= nil, "watchdog re-arms")
 late({ status = 200, body = "fixture" })
 assert(lastErr ~= nil, "late callback must not deliver")
 
+-- fresh(): 6-minute fetchedMs gate used by host.luau panelWindows.
+assert(m.fresh({ fetchedMs = now }, now), "fresh at fetch instant")
+assert(m.fresh({ fetchedMs = now - 6 * 60 * 1000 }, now), "fresh at 6-min boundary")
+assert(not m.fresh({ fetchedMs = now - 6 * 60 * 1000 - 1 }, now), "stale past 6 min")
+assert(not m.fresh({ fetchedMs = now + 1 }, now), "future fetchedMs is stale")
+assert(not m.fresh(nil, now) and not m.fresh({}, now) and not m.fresh({ fetchedMs = 0 }, now), "missing/zero fetchedMs is stale")
+
 print("quota stencil tests passed")

@@ -148,7 +148,7 @@ end)
 -- ── panel block (plugin.agent-statusline.panel) ─────────────────────────
 -- Freshness = at render (open/focus): view reads tern.kv fresh every call.
 -- The compact surfaces (segments + widget) are the live ones.
-local PLUGIN_VERSION = "0.2.29" -- keep in sync with plugin.toml + renderer package.json (lockstep enforced by release.yml tag guard)
+local PLUGIN_VERSION = "0.2.30" -- keep in sync with plugin.toml + renderer package.json (lockstep enforced by release.yml tag guard)
 local ternVersion: string? = nil
 
 -- Probe the tern version once for the footer; omit the segment when the
@@ -262,6 +262,7 @@ local function panelWindows(snap: any, now: number): any?
 		{ "zai", snap.zai },
 		{ "opencode", snap.opencode },
 		{ "codex", if codex.fresh(snap.codex, now) then snap.codex else nil },
+		{ "stencil", if stencil.fresh(snap.stencil, now) then snap.stencil else nil },
 	}
 	for _, pr in providers do
 		local label, data = pr[1], pr[2]
