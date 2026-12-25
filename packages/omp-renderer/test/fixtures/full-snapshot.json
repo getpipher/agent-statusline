@@ -16,7 +16,7 @@
     "zai": {
       "fetchedMs": 1795056860000,
       "windows": [
-        { "label": "5hrs", "usagePct": 16, "elapsedPct": 26, "paceOverSec": -1800, "resetMs": 1795070520000 },
+        { "label": "5hrs", "usagePct": 16, "elapsedPct": 26, "paceOverSec": -1800, "resetMs": 1795070520000, "usd": 1.42, "tokens": 620000 },
         { "label": "7DAY", "usagePct": 33, "elapsedPct": 31, "paceOverSec": 12100, "resetMs": 1795471200000 }
       ]
     },

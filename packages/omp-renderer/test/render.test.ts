@@ -61,7 +61,7 @@ const EXPECTED_FULL = [
   // 4 zai windows — heat tone leading seg, pace token, dim countdown + absolute.
   // Rotation: at NOW (bucket floor(NOW/5000) % 3 === 0) the zai group is the
   // one provider block shown; GO and codex sit in the +5 s / +10 s buckets.
-  windowRow("zai", `${acc("5hrs 16%/26%")}${dim(" (")}${ok("30m under")}${dim(" · ")}${dim("3h 42m")}${dim(" · 13:42")}${dim(")")}`),
+  windowRow("zai", `${acc("5hrs 16%/26%")}${dim(" · ")}${ok("$1.42")}${dim(" 620.0K")}${dim(" (")}${ok("30m under")}${dim(" · ")}${dim("3h 42m")}${dim(" · 13:42")}${dim(")")}`),
   windowRow("zai", `${acc("7DAY 33%/31%")}${dim(" (")}${warn("3h 22m over")}${dim(" · ")}${dim("4d 19h")}${dim(" · Tue Nov 24 05:00")}${dim(")")}`),
   // 5 versions — dim labels (accent null in tests) + dim values
   ` ${dim("󰚦")} ${[`${dim("omp")} ${dim("19.8.14")}`, `${dim("asl")} ${dim("0.1.0")}`, `${dim("tern")} ${dim("1.0.4")}`].join(sep)}`,
@@ -70,6 +70,29 @@ const EXPECTED_FULL = [
 test("full snapshot → all six row kinds, exact ANSI strings", () => {
   const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.8.14", asl: "0.1.0", tern: "1.0.4" } });
   assert.deepEqual(lines, EXPECTED_FULL);
+});
+
+test("windowSeg: spend segment hidden entirely when usd is undefined", () => {
+  const stripped = structuredClone(snap);
+  delete stripped.zai!.windows[0]!.usd;
+  delete stripped.zai!.windows[0]!.tokens;
+  resetRotationState();
+  const lines = renderRows(stripped, { theme, now: NOW, stamp: { omp: "19.8.14", asl: "0.1.0", tern: "1.0.4" } });
+  assert.equal(lines[3], windowRow("zai", `${acc("5hrs 16%/26%")}${dim(" (")}${ok("30m under")}${dim(" · ")}${dim("3h 42m")}${dim(" · 13:42")}${dim(")")}`));
+  assert.doesNotMatch(lines[3]!, /\$1\.42|620\.0K/);
+});
+
+test("parseSnapshot: window usd/tokens are finite-only, never defaulted", () => {
+  const bad = parseSnapshot(JSON.stringify({ "asl/snapshot": { seq: 1, updatedMs: NOW, zai: { windows: [{ label: "5hrs", usagePct: 10, resetMs: NOW + 1, usd: "1.42", tokens: "620" }] } } }));
+  assert.equal(bad?.zai?.windows[0]?.usd, undefined);
+  assert.equal(bad?.zai?.windows[0]?.tokens, undefined);
+  const nullUsd = parseSnapshot(JSON.stringify({ "asl/snapshot": { seq: 1, updatedMs: NOW, zai: { windows: [{ label: "5hrs", usagePct: 10, resetMs: NOW + 1, usd: null }] } } }));
+  assert.equal(nullUsd?.zai?.windows[0]?.usd, undefined);
+  const zero = parseSnapshot(JSON.stringify({ "asl/snapshot": { seq: 1, updatedMs: NOW, zai: { windows: [{ label: "5hrs", usagePct: 10, resetMs: NOW + 1, usd: 1.42, tokens: 0 }] } } }));
+  assert.equal(zero?.zai?.windows[0]?.usd, 1.42);
+  assert.equal(zero?.zai?.windows[0]?.tokens, 0);
+  const inf = parseSnapshot(`{"asl/snapshot":{"seq":1,"updatedMs":${NOW},"zai":{"windows":[{"label":"5hrs","usagePct":10,"resetMs":${NOW + 1},"usd":1e999}]}}}`);
+  assert.equal(inf?.zai?.windows[0]?.usd, undefined);
 });
 
 test("stale snapshot → dim `· stale Xm` chip on info row; provider rows degrade to a reason row", () => {
