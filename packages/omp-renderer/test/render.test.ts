@@ -679,28 +679,28 @@ const stencilFixture = {
   ],
 };
 
-test("pass renders both quota windows when fresh", () => {
+test("stencil renders both quota windows when fresh", () => {
   const input = parseSnapshot(JSON.stringify({ "asl/snapshot": { ...snap, updatedMs: NOW, stencil: stencilFixture } }));
   assert.ok(input?.stencil);
   resetRotationState();
   renderRows(input, { theme, now: NOW - 10_000 });
   renderRows(input, { theme, now: NOW - 5_000 });
-  const rows = renderRows(input, { theme, now: NOW }).filter((line) => line.includes("pass"));
+  const rows = renderRows(input, { theme, now: NOW }).filter((line) => line.includes("stencil"));
   assert.equal(rows.length, 2);
   assert.match(rows[0], /5hrs 25%\/60%/);
   assert.match(rows[1], /7DAY 0%\/10%/);
 });
 
-test("pass degrades when errored and disappears when rotStencil is off", () => {
+test("stencil degrades when errored and disappears when rotStencil is off", () => {
   const errInput = parseSnapshot(JSON.stringify({ "asl/snapshot": { ...snap, stencil: stencilFixture, errors: { stencil: "stencil no key" } } }));
   assert.ok(errInput);
   assert.equal(errInput.errors?.stencil, "stencil no key");
-  const line = degradedLine(theme, "pass", errInput.stencil, errInput.errors?.stencil, NOW, null);
-  assert.match(line, /pass/);
+  const line = degradedLine(theme, "stencil", errInput.stencil, errInput.errors?.stencil, NOW, null);
+  assert.match(line, /stencil/);
   assert.match(line, /stencil no key/);
   const off = parseRotateConfig(JSON.stringify({ rotStencil: false }));
   assert.equal(off.stencil, false);
   resetRotationState();
   const lines = renderRows(errInput, { theme, now: NOW + 10_000, rotate: off });
-  assert.equal(lines.some((l) => l.includes("pass")), false);
+  assert.equal(lines.some((l) => l.includes("stencil")), false);
 });

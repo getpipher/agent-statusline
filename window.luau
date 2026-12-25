@@ -412,12 +412,12 @@ local function rebuild()
 	end
 
 	if enabled("stencil") and quotaFresh(snapshot.stencil, now) then
-		segPassSlots = quotaSlots("pass", snapshot.stencil)
-		widgetPassRows = windowRowsFrom("pass", snapshot.stencil, now)
+		segPassSlots = quotaSlots("stencil", snapshot.stencil)
+		widgetPassRows = windowRowsFrom("stencil", snapshot.stencil, now)
 		widgetPassBar = barFrom(snapshot.stencil)
 	elseif enabled("stencil") and ((errors ~= nil and errors.stencil ~= nil) or (type(snapshot.stencil) == "table" and type(snapshot.stencil.windows) == "table" and #snapshot.stencil.windows > 0)) then
-		segPassSlots = degradedSlots("pass", snapshot.stencil, errors and errors.stencil, now)
-		widgetPassRows = tern.json.array({ degradedRow("pass", snapshot.stencil, errors and errors.stencil, now) })
+		segPassSlots = degradedSlots("stencil", snapshot.stencil, errors and errors.stencil, now)
+		widgetPassRows = tern.json.array({ degradedRow("stencil", snapshot.stencil, errors and errors.stencil, now) })
 		widgetPassBar = nil
 	else
 		segPassSlots = tern.json.array({})
@@ -725,10 +725,10 @@ tern.command({
 						cx3:toast("error", "codex needs on or off")
 						return
 					end
-					cx3:prompt({ placeholder = "pass in rotation? on/off (now: " .. state(rotateCfg.stencil) .. ")" }):next(function(p, _e4, cx4)
+					cx3:prompt({ placeholder = "stencil in rotation? on/off (now: " .. state(rotateCfg.stencil) .. ")" }):next(function(p, _e4, cx4)
 						local pv, bad4 = parseToggle(p)
 						if bad4 then
-							cx4:toast("error", "pass needs on or off")
+							cx4:toast("error", "stencil needs on or off")
 							return
 						end
 						if zv ~= nil then
@@ -759,7 +759,7 @@ tern.command({
 							.. state(rotateCfg.opencode)
 							.. " · codex "
 							.. state(rotateCfg.codex)
-							.. " · pass "
+							.. " · stencil "
 							.. state(rotateCfg.stencil)
 						if landed then
 							cx4:toast("success", summary)

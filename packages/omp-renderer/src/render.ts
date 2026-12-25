@@ -379,9 +379,9 @@ export function renderRows(snap: AslSnapshot, env: RenderEnv): string[] {
   const stencil = snap.stencil;
   if (rotateOn(rot.stencil)) {
     if (stencil && stencil.windows.length > 0 && providerFresh(stencil, now)) {
-      groups.push(providerLines(theme, "pass", stencil, now, accent));
+      groups.push(providerLines(theme, "stencil", stencil, now, accent));
     } else if (snap.errors?.stencil || (stencil && stencil.windows.length > 0)) {
-      groups.push([degradedLine(theme, "pass", stencil, snap.errors?.stencil, now, accent)]);
+      groups.push([degradedLine(theme, "stencil", stencil, snap.errors?.stencil, now, accent)]);
     }
   }
   if (groups.length > 0) lines.push(...groups[currentGroupIndex(now, groups.length)]);
