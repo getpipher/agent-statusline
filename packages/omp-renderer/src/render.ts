@@ -105,6 +105,7 @@ export interface RotateConfig {
   zai?: RotateToggle;
   opencode?: RotateToggle;
   codex?: RotateToggle;
+  stencil?: RotateToggle;
 }
 
 // Pace gap, snapshot-carried: the host stores window × (usage% − elapsed%)/100
@@ -338,7 +339,7 @@ export function renderRows(snap: AslSnapshot, env: RenderEnv): string[] {
   if (snap.deen?.prayers.length) lines.push(prayerLine(theme, snap.deen, sep, accent, escalateMinutes, now, snap.updatedMs));
   const money = moneyLine(theme, snap, sep, accent, now, env.repo);
   if (money) lines.push(money);
-  // Provider quota rows rotate: fixed order zai → GO → codex, every provider
+  // Provider quota rows rotate: fixed order zai → GO → codex → pass, every provider
   // gated on its own fetchedMs (6 min), not the global snapshot clock — a dead
   // poller can never freeze its last-good percentages in place as current.
   // A provider that is enabled but errored/stale (or has data but no fresh
@@ -373,6 +374,14 @@ export function renderRows(snap: AslSnapshot, env: RenderEnv): string[] {
       groups.push(providerLines(theme, "codex", codex, now, accent));
     } else if (codex && codex.windows.length > 0) {
       groups.push([degradedLine(theme, "codex", codex, null, now, accent)]);
+    }
+  }
+  const stencil = snap.stencil;
+  if (rotateOn(rot.stencil)) {
+    if (stencil && stencil.windows.length > 0 && providerFresh(stencil, now)) {
+      groups.push(providerLines(theme, "pass", stencil, now, accent));
+    } else if (snap.errors?.stencil || (stencil && stencil.windows.length > 0)) {
+      groups.push([degradedLine(theme, "pass", stencil, snap.errors?.stencil, now, accent)]);
     }
   }
   if (groups.length > 0) lines.push(...groups[currentGroupIndex(now, groups.length)]);

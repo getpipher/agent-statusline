@@ -70,8 +70,9 @@ export interface AslSnapshot {
   zai?: AslProvider;
   opencode?: AslProvider;
   codex?: AslProvider;
+  stencil?: AslProvider;
   deen?: AslDeen;
-  errors?: { zai?: string | null; opencode?: string | null; deen?: string | null; money?: string | null };
+  errors?: { zai?: string | null; opencode?: string | null; deen?: string | null; money?: string | null; stencil?: string | null };
   config?: { escalateMinutes?: number };
 }
 
@@ -206,6 +207,7 @@ export function parseRotateConfig(raw: string | null): RotateConfig {
   if (o.rotZai !== undefined) out.zai = o.rotZai as RotateToggle;
   if (o.rotOpen !== undefined) out.opencode = o.rotOpen as RotateToggle;
   if (o.rotCodex !== undefined) out.codex = o.rotCodex as RotateToggle;
+  if (o.rotStencil !== undefined) out.stencil = o.rotStencil as RotateToggle;
   return out;
 }
 
@@ -243,12 +245,14 @@ export function parseSnapshot(raw: string): AslSnapshot | null {
   if (oc) snap.opencode = oc;
   const codex = provider((s as Record<string, unknown>).codex);
   if (codex) snap.codex = codex;
+  const stencil = provider((s as Record<string, unknown>).stencil);
+  if (stencil) snap.stencil = stencil;
   const d = deen((s as Record<string, unknown>).deen);
   if (d) snap.deen = d;
   const rawErrors = (s as Record<string, unknown>).errors;
   if (typeof rawErrors === "object" && rawErrors !== null) {
     const errors: NonNullable<AslSnapshot["errors"]> = {};
-    for (const k of ["zai", "opencode", "deen", "money"] as const) {
+    for (const k of ["zai", "opencode", "deen", "money", "stencil"] as const) {
       const v = str((rawErrors as Record<string, unknown>)[k]);
       if (v !== undefined) errors[k] = v;
     }
