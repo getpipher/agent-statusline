@@ -76,20 +76,36 @@ end
 local function providerRank(p: string): number return ORDER[p] or 100 end
 
 function M.reconcile(previous: any, envelope: any, nowMs: number): any
-	local st = {}
-	if previous ~= nil then
-		for k, v in pairs(previous) do st[k] = v end
+	local function deepCopyTbl(v: any): any
+		if type(v) ~= "table" then return v end
+		local out: any = {}
+		for k, val in pairs(v) do out[k] = deepCopyTbl(val) end
+		return out
 	end
-	st.unsafeThrough = st.unsafeThrough or {}
-	st._misses = st._misses or {}
-	st._ordinals = st._ordinals or {}
-	st._retired = st._retired or {}
-	st._quarantined = st._quarantined or {}
-	st._seen = st._seen or {}
-
+	local st: any = {}
+	if previous ~= nil then
+		st.unsafeThrough = deepCopyTbl(previous.unsafeThrough) or {}
+		st._misses = deepCopyTbl(previous._misses) or {}
+		st._ordinals = deepCopyTbl(previous._ordinals) or {}
+		st._retired = deepCopyTbl(previous._retired) or {}
+		st._quarantined = deepCopyTbl(previous._quarantined) or {}
+		st._seen = deepCopyTbl(previous._seen) or {}
+	else
+		st.unsafeThrough, st._misses, st._ordinals = {}, {}, {}
+		st._retired, st._quarantined, st._seen = {}, {}, {}
+	end
+	local function ageAvail(fetchedAt: number): string
+		local age = nowMs - fetchedAt
+		if age < 0 then return "degraded" end
+		if age > 360000 then return "stale" end
+		return "fresh"
+	end
 	local groups = {}
 	if previous ~= nil and previous.quota ~= nil then
-		for _, g in ipairs(previous.quota.groups or {}) do groups[#groups + 1] = g end
+		for _, g in ipairs(previous.quota.groups or {}) do
+		local ng = deepCopyTbl(g)
+		groups[#groups + 1] = ng
+	end
 	end
 	local byKey: {[string]: any} = {}
 	for _, g in ipairs(groups) do byKey[g.provider .. "\0" .. g.handle] = g end
@@ -99,9 +115,8 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 	end
 	local function availFor(g: any, fresh: boolean): string
 		if st._quarantined[g.provider .. "\0" .. g.handle] then return "ambiguous" end
-		if fresh then return "fresh" end
-		if nowMs - g.fetchedAt > 360000 then return "stale" end
-		return "degraded"
+		if fresh then return ageAvail(g.fetchedAt) end
+		return ageAvail(g.fetchedAt) == "fresh" and "degraded" or ageAvail(g.fetchedAt)
 	end
 
 	if envelope.state ~= "ok" or envelope.complete == false and envelope.state ~= "ok" then
@@ -109,16 +124,40 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 	end
 
 	if envelope.state == "ok" and envelope.complete == false then
-		-- Scope ambiguity: retain prior groups, strip limits, mark ambiguous.
+		local matched: {[string]: boolean} = {}
+		for _, rep in ipairs(envelope.reports or {}) do
+			local key = rep.provider .. "\0" .. rep.handle
+			local g = byKey[key]
+			if g ~= nil then
+				matched[key] = true
+				if rep.fetchedAt >= g.fetchedAt then
+					local nl = {}
+					for _, l in ipairs(rep.limits or {}) do
+						local v = M.view(l, nowMs); if v then nl[#nl + 1] = v end
+					end
+					table.sort(nl, function(a, b) local ra, rb = limitRank(rep.provider, a.id), limitRank(rep.provider, b.id) if ra ~= rb then return ra < rb end return a.id < b.id end)
+					g.limits = nl; g.fetchedAt = rep.fetchedAt
+					g.availability = st._quarantined[key] and "ambiguous" or ageAvail(rep.fetchedAt)
+				end
+			else
+				local nl = {}
+				for _, l in ipairs(rep.limits or {}) do local v = M.view(l, nowMs) if v then nl[#nl + 1] = v end end
+				table.sort(nl, function(a, b) local ra, rb = limitRank(rep.provider, a.id), limitRank(rep.provider, b.id) if ra ~= rb then return ra < rb end return a.id < b.id end)
+				local ng = { provider = rep.provider, handle = rep.handle, fetchedAt = rep.fetchedAt, limits = nl, availability = ageAvail(rep.fetchedAt) }
+				groups[#groups + 1] = ng; byKey[key] = ng
+			end
+		end
 		if #groups == 0 then
 			for k in pairs(st._quarantined) do st._quarantined[k] = nil end
 			return { quota = { revision = 2, state = "unavailable", groups = {} }, unsafeThrough = st.unsafeThrough, _misses = st._misses, _ordinals = st._ordinals, _retired = st._retired, _quarantined = st._quarantined, _seen = st._seen }
 		end
 		for _, g in ipairs(groups) do
-			st._quarantined[g.provider .. "\0" .. g.handle] = true
-			g.availability = "ambiguous"
-			g.limits = {}
-			markUnsafe(g.provider)
+			local key = g.provider .. "\0" .. g.handle
+			if not matched[key] then
+				st._quarantined[key] = true
+				g.availability = "ambiguous"; g.limits = {}
+				markUnsafe(g.provider)
+			end
 		end
 		st._misses = {}
 		return { quota = { revision = 2, state = "ok", groups = groups }, unsafeThrough = st.unsafeThrough, _misses = st._misses, _ordinals = st._ordinals, _retired = st._retired, _quarantined = st._quarantined, _seen = st._seen }
@@ -151,12 +190,28 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 						existing.availability = "ambiguous"
 						existing.limits = {}
 						markUnsafe(rep.provider)
+					else
+						st._misses[key] = nil
+						existing.availability = ageAvail(existing.fetchedAt)
+						present[key] = true
 					end
 				else
 					-- strictly newer: replace wholesale, clear quarantine
-					st._quarantined[key] = nil
-					st._retired[key] = nil
-					st._misses[key] = nil
+					if #(rep.limits or {}) == 0 then
+						st._quarantined[key] = nil
+						st._retired[key] = true
+						st._misses[key] = nil
+						markUnsafe(rep.provider)
+						-- drop group below
+						existing.fetchedAt = rep.fetchedAt
+						existing.limits = {}
+						existing._drop = true
+					else
+						local wasQuarantined = st._quarantined[key] ~= nil
+						st._quarantined[key] = nil
+						st._retired[key] = nil
+						st._misses[key] = nil
+						if wasQuarantined then markUnsafe(rep.provider) end
 					local nl = {}
 					for _, l in ipairs(rep.limits or {}) do
 						local v = M.view(l, nowMs)
@@ -169,9 +224,10 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 					end)
 					existing.fetchedAt = rep.fetchedAt
 					existing.limits = nl
-					existing.availability = "fresh"
+					existing.availability = ageAvail(rep.fetchedAt)
 					present[key] = true
 				end
+			end
 			else
 				local priorSeen = st._seen[rep.provider] and st._seen[rep.provider][rep.handle] or false
 				if not st._seen[rep.provider] then st._seen[rep.provider] = {} end
@@ -196,12 +252,24 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 						if ra ~= rb then return ra < rb end
 						return a.id < b.id
 					end)
-					local g = { provider = rep.provider, handle = rep.handle, fetchedAt = rep.fetchedAt, limits = nl, availability = "fresh" }
+					st._quarantined[key] = nil
+					local g = { provider = rep.provider, handle = rep.handle, fetchedAt = rep.fetchedAt, limits = nl, availability = ageAvail(rep.fetchedAt) }
 					groups[#groups + 1] = g
 					byKey[key] = g
 					present[key] = true
 				end
 			end
+		end
+	end
+
+	-- Overlapping scopes: same provider, distinct handles sharing a limit id.
+	local byProvIds: {[string]: {[string]: boolean}} = {}
+	for _, rep in ipairs(envelope.reports or {}) do
+		byProvIds[rep.provider] = byProvIds[rep.provider] or {}
+		for _, l in ipairs(rep.limits or {}) do
+			local seen = byProvIds[rep.provider][l.id]
+			if seen then markUnsafe(rep.provider) end
+			byProvIds[rep.provider][l.id] = true
 		end
 	end
 
@@ -218,7 +286,9 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 	local kept = {}
 	for _, g in ipairs(groups) do
 		local key = g.provider .. "\0" .. g.handle
-		if present[key] then
+		if g._drop then
+			-- retired by newer empty report
+		elseif present[key] then
 			kept[#kept + 1] = g
 		elseif st._quarantined[key] then
 			st._misses[key] = (st._misses[key] or 0) + 1
@@ -244,19 +314,17 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 	end
 	groups = kept
 
-	-- Ordinals: stable, assigned in byte order among known handles per provider.
-	local byProv: {[string]: any} = {}
-	for provider, handles in pairs(st._seen) do
-		local arr = {}
-		for h in pairs(handles) do arr[#arr + 1] = h end
-		table.sort(arr)
-		byProv[provider] = arr
-	end
+	-- Stable VM-local ordinals: assigned once, first-seen order, never re-derived.
 	for _, g in ipairs(groups) do
-		local arr = byProv[g.provider] or {}
-		local ord = 1
-		for i, h in ipairs(arr) do if h == g.handle then ord = i break end end
-		g.name = (#arr > 1) and (g.provider .. " #" .. ord) or g.provider
+		local prov = st._ordinals[g.provider] or {}
+		if prov[g.handle] == nil then
+			local maxOrd = 0
+			for _, o in pairs(prov) do if o > maxOrd then maxOrd = o end end
+			prov[g.handle] = maxOrd + 1
+		end
+		st._ordinals[g.provider] = prov
+		local ord = prov[g.handle]
+		g.name = (ord > 1) and (g.provider .. " #" .. ord) or g.provider
 	end
 
 	table.sort(groups, function(a, b)

@@ -66,4 +66,47 @@ local ord = Q.reconcile(nil,{state="ok",complete=true,reports={
   {provider="zai",handle="z",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}},
 }},t)
 assert(ord.quota.groups[1].provider == "zai")
+-- idempotent replay: identical same-timestamp report is not a miss
+local s1 = step(nil,{r},true)
+local s2 = step(s1,{r},true)
+local s3 = step(s2,{r},true)
+assert(#s3.quota.groups == 1 and s3.quota.groups[1].availability == "fresh")
+-- purity: previous state untouched by reconcile
+local snap = #s1.quota.groups
+local _ = step(s1,{},true)
+assert(#s1.quota.groups == snap and s1.quota.groups[1].availability == "fresh")
+-- stale startup: age > 360000 is stale, future fetchedAt is degraded
+local stale = Q.reconcile(nil,{state="ok",complete=true,reports={{provider="zai",handle="h",fetchedAt=t-360001,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}}}},t)
+assert(stale.quota.groups[1].availability == "stale")
+local fut = Q.reconcile(nil,{state="ok",complete=true,reports={{provider="zai",handle="h",fetchedAt=t+1,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}}}},t)
+assert(fut.quota.groups[1].availability == "degraded")
+-- strictly-newer empty retires active group immediately
+local e1 = step(nil,{r},true)
+local e2 = Q.reconcile(e1,{state="ok",complete=true,reports={{provider="xai-oauth",handle=r.handle,fetchedAt=t+1,limits={}}}},t+1)
+assert(#e2.quota.groups == 0 and e2.unsafeThrough["xai-oauth"] == t+1)
+-- A -> two complete misses -> B cutoff at B discovery
+local A = {provider="zai",handle="A",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}}
+local st1 = Q.reconcile(nil,{state="ok",complete=true,reports={A}},t)
+local st2 = Q.reconcile(st1,{state="ok",complete=true,reports={}},t)
+local st3 = Q.reconcile(st2,{state="ok",complete=true,reports={}},t)
+assert(#st3.quota.groups == 0)
+local B = {provider="zai",handle="B",fetchedAt=t+2,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}}
+local st4 = Q.reconcile(st3,{state="ok",complete=true,reports={B}},t+2)
+assert(st4.unsafeThrough["zai"] == t+2 and #st4.quota.groups == 1)
+-- overlapping scopes advance cutoff
+local ov = Q.reconcile(nil,{state="ok",complete=true,reports={
+  {provider="zai",handle="h1",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}},
+  {provider="zai",handle="h2",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}},
+}},t)
+assert(ov.unsafeThrough["zai"] == t)
+-- partial: matched retains, unmatched ambiguous
+local p1 = Q.reconcile(nil,{state="ok",complete=true,reports={
+  {provider="zai",handle="h1",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}},
+  {provider="zai",handle="h2",fetchedAt=t,limits={{id="zai:credits:1w",label="W",status="ok",resetMs=t+500}}},
+}},t)
+local p2 = Q.reconcile(p1,{state="ok",complete=false,reports={{provider="zai",handle="h1",fetchedAt=t+1,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}}}},t+1)
+assert(#p2.quota.groups == 2)
+for _, g in ipairs(p2.quota.groups) do
+  if g.handle == "h1" then assert(#g.limits == 1 and g.availability == "fresh") else assert(g.availability == "ambiguous" and #g.limits == 0) end
+end
 print("quota-groups: ok")
