@@ -76,13 +76,11 @@ export function rotateOn(v: RotateToggle): boolean {
 // always advances exactly one group — while the ≥5 s floor keeps streaming
 // chunk renders (sub-5 s apart) from flipping the provider frantically.
 const ROTATE_MIN_MS = 5000;
-let rotateKeys: string[] = [];
 let rotateSel: string | null = null;
 let rotateAdvancedMs = 0;
 
 /** Test hook: rotation state is process-wide module state. */
 export function resetRotationState(): void {
-  rotateKeys = [];
   rotateSel = null;
   rotateAdvancedMs = 0;
 }
@@ -409,7 +407,9 @@ function quotaGroupLines(theme: SlTheme, g: AslQuotaGroup, now: number, accent: 
   const glyph = accent ?? ((t: string) => theme.fg("dim", t));
   const label = groupLabel(g);
   const visible = g.limits.filter((l) => limitVisible(l, now));
-  if (visible.length === 0) return [];
+  if (visible.length === 0) {
+    return g.availability === "degraded" ? [` ${glyph("󰚯")} ${glyph(label)} ${theme.fg("dim", "degraded")}`] : [];
+  }
   const rows = visible.map((l) => ` ${glyph("󰚯")} ${glyph(label)} ${limitSeg(theme, l, now)}`);
   if (g.availability === "degraded") rows.push(` ${glyph("󰚯")} ${glyph(label)} ${theme.fg("dim", "degraded")}`);
   return rows;
@@ -448,8 +448,10 @@ export function renderRows(snap: AslSnapshot, env: RenderEnv): string[] {
       const key = `${g.provider}\0${g.handle}`;
       if (seen.has(key)) continue;
       seen.add(key);
+      const rows = quotaGroupLines(theme, g, now, accent);
+      if (rows.length === 0) continue;
       keys.push(key);
-      qgroups.push(quotaGroupLines(theme, g, now, accent));
+      qgroups.push(rows);
     }
     if (snap.quota.revision === 2 && qgroups.length > 0) lines.push(...qgroups[currentGroupIndex(now, keys)]);
     // quota present: legacy providers never fall back.

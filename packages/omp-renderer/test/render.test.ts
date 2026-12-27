@@ -841,3 +841,14 @@ test("mirror: zero candidates renders prayer/money only, no legacy fallback on m
   assert.match(out, /Fajr/); assert.match(out, /\$68\.36/); assert.doesNotMatch(out, /zai|GO/);
   assert.equal(parseSnapshot(JSON.stringify({ "asl/snapshot": { ...snap, quota: { revision: 2, state: "bogus", groups: [] } } })), null);
 });
+
+test("mirror: suppressed groups do not occupy rotation slots; degraded-empty shows marker", () => {
+  const suppressed = { provider: "xai-oauth", handle: "h-sup", name: "xai", availability: "ambiguous", fetchedAt: NOW, limits: [{ id: "c", label: "credits", status: "ok", usagePct: 42 }] };
+  const visible = { provider: "zai", handle: "hz", name: "zai", availability: "fresh", fetchedAt: NOW, limits: [{ id: "zai:credits:5h", label: "5hrs", status: "ok", usagePct: 16, durationMs: 18_000_000, resetMs: NOW + 13_320_000 }] };
+  resetRotationState();
+  const out = renderRows(mkQuotaSnap({ revision: 2, state: "ok", groups: [suppressed, visible] }), { theme, now: NOW }).join("\n");
+  assert.match(out, /5hrs 16%/); assert.doesNotMatch(out, /credits/);
+  const degradedEmpty = mkQuotaSnap({ revision: 2, state: "ok", groups: [{ provider: "xai-oauth", handle: "h", name: "xai", availability: "degraded", fetchedAt: NOW, limits: [] }] });
+  resetRotationState();
+  assert.match(renderRows(degradedEmpty, { theme, now: NOW }).join("\n"), /degraded/);
+});
