@@ -349,7 +349,11 @@ const GROUP_LABEL: Record<string, string> = {
 };
 
 function groupLabel(g: AslQuotaGroup): string {
-  return GROUP_LABEL[g.provider] ?? g.name;
+  const base = GROUP_LABEL[g.provider];
+  if (!base) return g.name;
+  // Preserve Task 3 ordinal suffix ("zai #2") from name when present.
+  const suffix = g.name.slice(g.provider.length);
+  return suffix.startsWith(" #") ? base + suffix : base;
 }
 
 function quotaEnabled(rot: RotateConfig, provider: string): boolean {
@@ -370,7 +374,7 @@ function limitVisible(l: AslQuotaLimit, now: number): boolean {
 }
 
 function limitSeg(theme: SlTheme, l: AslQuotaLimit, now: number): string {
-  const label = l.windowLabel ?? l.label;
+  const label = l.label; // aliased by Task 3; windowLabel is raw source text, never display
   const hasUsage = l.usagePct !== undefined;
   const hasInterval = l.durationMs !== undefined && l.durationMs > 0 && l.resetMs !== undefined
     && l.resetMs - l.durationMs <= now && now < l.resetMs;

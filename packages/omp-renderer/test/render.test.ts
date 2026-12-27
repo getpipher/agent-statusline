@@ -832,7 +832,17 @@ test("mirror: stale/ambiguous degraded, persisted off and explicit re-enable via
   resetRotationState();
   assert.doesNotMatch(renderRows(snapQ, { theme, now: NOW, rotate: parseRotateConfig(JSON.stringify({ rotateSubs: { "xai-oauth": false } })) }).join("\n"), /credits/);
   resetRotationState();
-  assert.match(renderRows(snapQ, { theme, now: NOW, rotate: parseRotateConfig(JSON.stringify({ rotZai: false, rotateSubs: { zai: true } })) }).join("\n"), /credits|5hrs/);
+  const reenabled = parseRotateConfig(JSON.stringify({ rotZai: false, rotateSubs: { zai: true, "xai-oauth": false } }));
+  assert.match(renderRows(snapQ, { theme, now: NOW, rotate: reenabled }).join("\n"), /5hrs 16%/);
+  // limitSeg displays aliased label, not raw windowLabel
+  const wl = mkQuotaSnap({ revision: 2, state: "ok", groups: [{ provider: "xai-oauth", handle: "h", name: "xai", availability: "fresh", fetchedAt: NOW, limits: [{ id: "xai-oauth:credits:1w", label: "credits", windowLabel: "Weekly", status: "ok", usagePct: 42 }] }] });
+  resetRotationState();
+  const wlOut = renderRows(wl, { theme, now: NOW }).join("\n");
+  assert.match(wlOut, /credits 42%/); assert.doesNotMatch(wlOut, /Weekly/);
+  // ordinal suffix preserved
+  const ord = mkQuotaSnap({ revision: 2, state: "ok", groups: [{ provider: "zai", handle: "b", name: "zai #2", availability: "fresh", fetchedAt: NOW, limits: [{ id: "zai:credits:5h", label: "5hrs", status: "ok", usagePct: 16 }] }] });
+  resetRotationState();
+  assert.match(renderRows(ord, { theme, now: NOW }).join("\n"), /zai #2/);
 });
 
 test("mirror: zero candidates renders prayer/money only, no legacy fallback on malformed quota", () => {
