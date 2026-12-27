@@ -216,4 +216,18 @@ local qc2 = Q.reconcile(qc1,{state="ok",complete=true,reports={{provider="zai",h
 assert(qc2.quota.groups[1].availability == "ambiguous")
 local qc3 = Q.reconcile(qc2,{state="ok",complete=false,reports={{provider="zai",handle="h",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}}}},t)
 assert(qc3.quota.groups[1].availability == "ambiguous")
+-- two consecutive partials then complete same-timestamp recovery restores limits
+local tp1 = Q.reconcile(nil,{state="ok",complete=true,reports={
+  {provider="zai",handle="keep",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}},
+  {provider="zai",handle="drop",fetchedAt=t,limits={{id="zai:credits:1w",label="W",status="ok",resetMs=t+500}}},
+}},t)
+local tp2 = Q.reconcile(tp1,{state="ok",complete=false,reports={{provider="zai",handle="keep",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}}}},t)
+local tp3 = Q.reconcile(tp2,{state="ok",complete=false,reports={{provider="zai",handle="keep",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}}}},t)
+local restored2 = nil
+for _, g in ipairs(tp3.quota.groups) do if g.handle == "drop" then restored2 = g end end
+assert(restored2 ~= nil and restored2.availability == "ambiguous" and #restored2.limits == 0 and tp3._rawLimits["zai\0drop"] ~= nil)
+local tp4 = Q.reconcile(tp3,{state="ok",complete=true,reports={{provider="zai",handle="drop",fetchedAt=t,limits={{id="zai:credits:1w",label="W",status="ok",resetMs=t+500}}}},},t)
+local r2 = nil
+for _, g in ipairs(tp4.quota.groups) do if g.handle == "drop" then r2 = g end end
+assert(r2 ~= nil and r2.availability == "fresh" and #r2.limits == 1 and r2.limits[1].label == "7DAY")
 print("quota-groups: ok")

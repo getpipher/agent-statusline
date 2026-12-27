@@ -222,7 +222,7 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 		for _, g in ipairs(groups) do
 			local key = g.provider .. "\0" .. g.handle
 			if not matched[key] then
-				st._rawLimits[key] = deepCopyTbl(g.limits)
+				if st._rawLimits[key] == nil then st._rawLimits[key] = deepCopyTbl(g.limits) end
 				st._ambiguous[key] = true
 				g.availability = "ambiguous"; g.limits = {}
 				markUnsafe(g.provider)
@@ -291,7 +291,7 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 				else
 					-- strictly newer: replace wholesale, clear quarantine
 					if #(rep.limits or {}) == 0 then
-						st._quarantined[key] = nil
+						st._quarantined[key] = nil; st._ambiguous[key] = nil; st._rawLimits[key] = nil
 						st._retired[key] = true
 						st._misses[key] = nil
 						markUnsafe(rep.provider)
