@@ -39,7 +39,11 @@ function isPosSafeInt(v) { return Number.isSafeInteger(v) && v > 0; }
 
 export function parseKey(key) {
   if (typeof key !== 'string') return null;
-  const m = /^usage_cache:(report:|guarded-report:)(?:(\d+):)?([^:]+):([^:]+):(.+)$/.exec(key);
+  // Split the identity discriminator from the right: the baseUrl segment may
+  // itself contain ':' (e.g. an origin like https://host:443), so the
+  // discriminator is the trailing oauth/api_key segment, not the first
+  // colon-delimited field after the provider.
+  const m = /^usage_cache:(report:|guarded-report:)(?:(\d+):)?([^:]+):(.+):((?:oauth|api_key)(?:\|.*)?)$/.exec(key);
   if (!m) return null;
   const [, family, , provider, , scope] = m;
   if (!safeString(provider) || !scope || /[\u0000-\u001f\u007f-\u009f]/.test(scope)) return null;

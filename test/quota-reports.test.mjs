@@ -12,7 +12,7 @@
 //             amount:{unit, usedFraction?}, status? }
 // Synthetic sentinels only; no live omp data.
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -219,4 +219,53 @@ test('CLI envelope from hex stdin', async () => {
   assert.equal(JSON.parse(r.stdout).state, 'unavailable');
   const bad = spawnSync('node', ['scripts/quota-reports.mjs'], { input: 'ZZ', encoding: 'utf8' });
   assert.equal(JSON.parse(bad.stdout).state, 'unavailable');
+});
+
+test('origin base URL does not pollute the HMAC scope', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asl-quota-'));
+  try {
+    const { p, db } = makeDb(dir);
+    const scope = 'oauth|account:acct-9';
+    insert(db, 'usage_cache:report:acme:https://api.example.test:443:' + scope, reportValue('acme', []));
+    db.close();
+    const { handle } = readReports(p, KEY, NOW).reports[0];
+    const expected = createHmac('sha256', KEY).update(JSON.stringify(['acme', scope])).digest('hex');
+    assert.equal(handle, expected);
+    const polluted = createHmac('sha256', KEY).update(JSON.stringify(['acme', 'https://api.example.test:443:' + scope])).digest('hex');
+    assert.notEqual(handle, polluted);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('guarded family rejects non-Stencil provider', () => {
+  const { result } = projectFixture('guarded-report', 'zai', []);
+  assert.deepEqual(result, { state: 'unavailable', complete: false, reports: [] });
+});
+
+test('display string over 128 UTF-8 bytes rejected', () => {
+  const { result } = projectFixture('guarded-report', 'stencil', [
+    { id: 'x', label: 'L'.repeat(129), amount: { unit: 'percent' } },
+  ]);
+  assert.equal(result.state, 'unavailable');
+});
+
+test('CLI happy path on synthetic fixture', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const dir = mkdtempSync(join(tmpdir(), 'asl-quota-'));
+  try {
+    const { p, db } = makeDb(dir);
+    insert(db, keyFor('guarded-report', 'stencil'), reportValue('stencil', [], Date.now() - 1000));
+    db.close();
+    const nonce = randomBytes(32).toString('hex');
+    const r = spawnSync('node', ['scripts/quota-reports.mjs'], {
+      input: nonce, encoding: 'utf8',
+      env: { ...process.env, PI_CODING_AGENT_DIR: dir, HOME: '/nonexistent-asl-home' },
+    });
+    assert.equal(r.stderr, '');
+    const env = JSON.parse(r.stdout);
+    assert.equal(env.state, 'ok');
+    assert.equal(env.complete, true);
+    assert.equal(env.reports.length, 1);
+    assert.equal(env.reports[0].provider, 'stencil');
+    assert.deepEqual(env.reports[0].limits, []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
