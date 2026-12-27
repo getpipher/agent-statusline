@@ -81,6 +81,10 @@ assert(#xf.turns == 1 and #xf.turns[1].rows == 3)
 assert(xf.turns[1].rows[1].cost ~= nil and xf.turns[1].rows[1].cost.usd == 1.5)
 assert(xf.turns[1].rows[2].cost == nil and xf.turns[1].rows[3].cost == nil)
 assert(#xf.slots == 1 and xf.slots[1].usd == nil and xf.slots[1].tokens == nil and xf.slots[1].cost == nil)
+assert(xf.panel[1].name == "xai" and xf.turns[1].name == "xai" and xf.slots[1].name == "xai")
+assert(xf.panel[1].provider == "xai-oauth" and xf.turns[1].provider == "xai-oauth")
+local ord = v.frame({ revision = 2, state = "ok", groups = {{ provider = "opencode-go", handle = "h", name = "opencode-go #2", fetchedAt = 1000, availability = "fresh", limits = { lim("rolling-5h", "5h", 10, 100000) } }} }, {}, 1000)
+assert(ord.panel[1].name == "GO #2" and ord.turns[1].name == "GO #2" and ord.slots[1].name == "GO #2" and ord.panel[1].provider == "opencode-go")
 assert(xf.turns[1].bar ~= nil and xf.turns[1].bar.usagePct == 10) -- synchronized bar/card: first row
 
 -- Bar reflects first row heat/pace; non-xAI attached spend surfaces as Cost.

@@ -80,7 +80,7 @@ function M.frame(quota: any, config: any, nowMs: number): any
 		end
 		-- Panel is the inspectability surface: every group, enabled or not,
 		-- live or not. Non-live groups carry a reason; panel rows never cost.
-		local panelRow: {[string]: any} = { provider = g.provider, handle = g.handle, name = g.name or g.provider }
+		local panelRow: {[string]: any} = { provider = g.provider, handle = g.handle, name = groups.displayLabel(g.provider, g.name or g.provider) }
 		if not liveGroup(g, nowMs) then
 			panelRow.reason = if g.availability == "ambiguous" then "ambiguous" elseif g.availability == "stale" or (isFinite(g.fetchedAt) and nowMs - g.fetchedAt > MAX_AGE_MS) then "stale" else "unavailable"
 			if #rows > 0 then panelRow.usage = rows[1].status end
@@ -92,7 +92,7 @@ function M.frame(quota: any, config: any, nowMs: number): any
 		if #rows > 0 then panelRow.rows = rows end
 		out.panel[#out.panel + 1] = panelRow
 		if groups.enabled(config, g.provider) and liveGroup(g, nowMs) and #rows > 0 then
-			local turn: any = { handle = g.handle, provider = g.provider, name = g.name or g.provider, rows = rows }
+			local turn: any = { handle = g.handle, provider = g.provider, name = groups.displayLabel(g.provider, g.name or g.provider), rows = rows }
 			if g.availability == "degraded" then turn.degraded = true end
 			local first = rows[1]
 			if isFinite(first.usage) and type(first.heat) == "string" then
@@ -100,7 +100,7 @@ function M.frame(quota: any, config: any, nowMs: number): any
 			end
 			out.turns[#out.turns + 1] = turn
 			-- Compact slot mirrors the first row; deliberately money-free.
-			out.slots[#out.slots + 1] = { handle = g.handle, provider = g.provider, label = first.label, usage = first.usage, reset = first.reset }
+			out.slots[#out.slots + 1] = { handle = g.handle, provider = g.provider, name = groups.displayLabel(g.provider, g.name or g.provider), label = first.label, usage = first.usage, reset = first.reset }
 		end
 	end
 	return out

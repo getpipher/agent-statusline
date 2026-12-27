@@ -230,4 +230,12 @@ local tp4 = Q.reconcile(tp3,{state="ok",complete=true,reports={{provider="zai",h
 local r2 = nil
 for _, g in ipairs(tp4.quota.groups) do if g.handle == "drop" then r2 = g end end
 assert(r2 ~= nil and r2.availability == "fresh" and #r2.limits == 1 and r2.limits[1].label == "7DAY")
+assert(Q.displayLabel("opencode-go") == "GO")
+assert(Q.displayLabel("openai-codex", "openai-codex #2") == "codex #2")
+assert(Q.displayLabel("xai-oauth") == "xai")
+assert(Q.displayLabel("zai") == "zai")
+assert(Q.displayLabel("opencode-go", "GO #2") == "GO #2")
+assert(Q.displayLabel("opencode-go", "opencode-go") == "GO")
+assert(Q.displayLabel("stencil") == "stencil")
+assert(Q.displayLabel("unknown") == "unknown")
 print("quota-groups: ok")

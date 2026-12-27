@@ -26,6 +26,17 @@ local function aliasLabel(id: string, label: string): string
 	return ALIAS[id] or label
 end
 
+local DISPLAY_ALIAS: {[string]: string} = { ["opencode-go"] = "GO", ["openai-codex"] = "codex", ["xai-oauth"] = "xai" }
+
+-- Presentation alias for a raw provider id, preserving any " #N" ordinal
+-- suffix from `name` regardless of its prefix. Idempotent: already-mapped
+-- names ("GO #2") round-trip unchanged. Snapshot g.name stays raw.
+function M.displayLabel(provider: string, name: string?): string
+	local base = DISPLAY_ALIAS[provider] or provider
+	local suffix = (name or ""):match(" #%d+$")
+	return if suffix then base .. suffix else base
+end
+
 local function limitRank(provider: string, id: string): number
 	local r = RANK[provider]
 	if r then return r[id] or 100 end

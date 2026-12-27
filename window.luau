@@ -13,7 +13,7 @@
 -- rotZai/rotOpen/rotCodex/rotStencil, default on); every provider additionally degrades
 -- to a one-line reason row while its snapshot is stale (6-min fetchedMs gate).
 local format = require("./lib/format")
-local windows = require("./lib/windows")
+local groups = require("./lib/quota_groups")
 local quotaView = require("./lib/quota_view")
 local bridge = require("./lib/bridge")
 local moneyView = require("./lib/money_view")
@@ -40,11 +40,6 @@ local widgetGroups: { any } = tern.json.array({})
 
 local function enabled(p: string): boolean
 	return rotateCfg[p] ~= false
-end
-local function shortLabel(provider: string): string
-	if provider == "opencode-go" then return "GO" end
-	if provider == "openai-codex" then return "cx" end
-	return provider
 end
 
 -- Which candidate the status bar shows: advanced one notch per 5 s watcher
@@ -183,7 +178,7 @@ local function quotaFrameSlots(frame: any): { any }
 		if type(slot) == "table" then
 			slots[#slots + 1] = {
 				icon = "gauge",
-				text = shortLabel(slot.provider or "") .. " " .. (slot.label or "") .. (if type(slot.usage) == "number" then " " .. math.floor(slot.usage + 0.5) .. "%" else "") .. (if type(slot.reset) == "string" then " " .. slot.reset else ""),
+				text = (slot.name or groups.displayLabel(slot.provider or "")) .. " " .. (slot.label or "") .. (if type(slot.usage) == "number" then " " .. math.floor(slot.usage + 0.5) .. "%" else "") .. (if type(slot.reset) == "string" then " " .. slot.reset else ""),
 				tone = "ok",
 				command = EXPAND,
 			}
@@ -241,7 +236,7 @@ local function rebuild()
 	for _, turn in ipairs(currentFrame.turns or {}) do
 			local rows: { any } = tern.json.array({})
 			for _, row in ipairs(turn.rows or {}) do
-				rows[#rows + 1] = { label = shortLabel(turn.provider) .. " " .. (row.label or ""), text = (if type(row.usage) == "number" then math.floor(row.usage + 0.5) .. "%" else "") .. (if type(row.reset) == "string" then " (" .. row.reset .. ")" else ""), tone = if type(row.heat) == "string" then row.heat else "muted" }
+				rows[#rows + 1] = { label = (turn.name or groups.displayLabel(turn.provider)) .. " " .. (row.label or ""), text = (if type(row.usage) == "number" then math.floor(row.usage + 0.5) .. "%" else "") .. (if type(row.reset) == "string" then " (" .. row.reset .. ")" else ""), tone = if type(row.heat) == "string" then row.heat else "muted" }
 			end
 			local bar: any? = nil
 			if type(turn.bar) == "table" then bar = { value = turn.bar.usagePct / 100, text = (turn.name or turn.provider) .. " " .. math.floor(turn.bar.usagePct + 0.5) .. "%" } end
@@ -450,10 +445,10 @@ tern.command({
 				return
 			end
 			local provider = choices[idx]
-			cxN:prompt({ placeholder = provider .. " in rotation? on/off" }):next(function(value, _e, cxNext)
+			cxN:prompt({ placeholder = groups.displayLabel(provider) .. " in rotation? on/off" }):next(function(value, _e, cxNext)
 				local v, bad, aborted = parseToggle(value)
 				if aborted then
-					if bad then cxNext:toast("error", provider .. " needs on or off") else cxNext:toast("info", "Cancelled — rotation unchanged") end
+					if bad then cxNext:toast("error", groups.displayLabel(provider) .. " needs on or off") else cxNext:toast("info", "Cancelled — rotation unchanged") end
 					return -- abort chain without storing
 				end
 				answers[provider] = v
