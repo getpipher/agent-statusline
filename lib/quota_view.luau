@@ -82,13 +82,14 @@ function M.frame(quota: any, config: any, nowMs: number): any
 		-- live or not. Non-live groups carry a reason; panel rows never cost.
 		local panelRow: {[string]: any} = { provider = g.provider, handle = g.handle, name = g.name or g.provider }
 		if not liveGroup(g, nowMs) then
-			panelRow.reason = if g.availability == "ambiguous" then "ambiguous" elseif g.availability == "stale" then "stale" else "unavailable"
+			panelRow.reason = if g.availability == "ambiguous" then "ambiguous" elseif g.availability == "stale" or (isFinite(g.fetchedAt) and nowMs - g.fetchedAt > MAX_AGE_MS) then "stale" else "unavailable"
 			if #rows > 0 then panelRow.usage = rows[1].status end
 		elseif #rows == 0 then
 			panelRow.reason = "empty"
 		else
 			panelRow.usage = rows[1].status
 		end
+		if #rows > 0 then panelRow.rows = rows end
 		out.panel[#out.panel + 1] = panelRow
 		if groups.enabled(config, g.provider) and liveGroup(g, nowMs) and #rows > 0 then
 			local turn: any = { handle = g.handle, provider = g.provider, name = g.name or g.provider, rows = rows }

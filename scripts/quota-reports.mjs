@@ -73,16 +73,16 @@ function projectLimit(raw) {
   if (raw.window !== undefined && raw.window !== null) {
     if (typeof raw.window !== 'object' || Array.isArray(raw.window)) return null;
     if (!safeString(raw.window.id) || !safeString(raw.window.label)) return null;
-    const w = { id: raw.window.id, label: raw.window.label };
+    out.windowId = raw.window.id;
+    out.windowLabel = raw.window.label;
     if (raw.window.durationMs !== undefined && raw.window.durationMs !== null) {
       if (!isPosSafeInt(raw.window.durationMs)) return null;
-      w.durationMs = raw.window.durationMs;
+      out.durationMs = raw.window.durationMs;
     }
     if (raw.window.resetsAt !== undefined && raw.window.resetsAt !== null) {
       if (!isPosSafeInt(raw.window.resetsAt)) return null;
-      w.resetsAt = raw.window.resetsAt;
+      out.resetMs = raw.window.resetsAt;
     }
-    out.window = w;
   }
   return out;
 }

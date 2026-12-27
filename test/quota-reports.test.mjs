@@ -100,8 +100,8 @@ test('projects a versioned ordinary report exactly', () => {
   assert.equal(result.complete, true);
   assert.equal(result.reports.length, 1);
   assert.deepEqual(result.reports[0].limits, [
-    { id: 'w1', label: '5h', status: 'ok', usagePct: 125, window: { id: 'w1', label: '5h', durationMs: 18000000, resetsAt: NOW + 60000 } },
-    { id: 'w2', label: '7d', window: { id: 'w2', label: '7d' } },
+    { id: 'w1', label: '5h', status: 'ok', usagePct: 125, windowId: 'w1', windowLabel: '5h', durationMs: 18000000, resetMs: NOW + 60000 },
+    { id: 'w2', label: '7d', windowId: 'w2', windowLabel: '7d' },
   ]);
 });
 
