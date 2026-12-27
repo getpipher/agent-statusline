@@ -411,12 +411,8 @@ function quotaGroupLines(theme: SlTheme, g: AslQuotaGroup, now: number, accent: 
   const glyph = accent ?? ((t: string) => theme.fg("dim", t));
   const label = groupLabel(g);
   const visible = g.limits.filter((l) => limitVisible(l, now));
-  if (visible.length === 0) {
-    return g.availability === "degraded" ? [` ${glyph("󰚯")} ${glyph(label)} ${theme.fg("dim", "degraded")}`] : [];
-  }
-  const rows = visible.map((l) => ` ${glyph("󰚯")} ${glyph(label)} ${limitSeg(theme, l, now)}`);
-  if (g.availability === "degraded") rows.push(` ${glyph("󰚯")} ${glyph(label)} ${theme.fg("dim", "degraded")}`);
-  return rows;
+  if (visible.length === 0) return [];
+  return visible.map((l) => ` ${glyph("󰚯")} ${glyph(label)} ${limitSeg(theme, l, now)}`);
 }
 
 export function renderRows(snap: AslSnapshot, env: RenderEnv): string[] {
