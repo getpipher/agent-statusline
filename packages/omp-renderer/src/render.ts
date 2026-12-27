@@ -397,7 +397,7 @@ function limitSeg(theme: SlTheme, l: AslQuotaLimit, now: number): string {
     parts.push(theme.fg("dim", " · "), theme.fg("success", `$${l.usd.toFixed(2)}`));
     if (l.tokens !== undefined) parts.push(theme.fg("dim", ` ${fmtTokens(l.tokens)}`));
   }
-  if (l.status !== undefined) parts.push(theme.fg("dim", ` ${l.status}`));
+  if (l.status !== undefined && l.status !== "ok") parts.push(theme.fg("dim", ` ${l.status}`));
   if (l.resetMs !== undefined) {
     parts.push(theme.fg("dim", " ("));
     if (pace) parts.push(theme.fg(pace.token, pace.text), theme.fg("dim", " · "));
