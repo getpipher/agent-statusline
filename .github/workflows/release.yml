@@ -1,9 +1,9 @@
 name: Release
 
-# Publishes @getpipher/agent-statusline (packages/omp-renderer) to npm on tag push (v*).
-# Uses the getpipher org secret NPM_TOKEN (granular npm token, Read-and-write,
-# scoped to @getpipher, with "Bypass 2FA" — no OTP needed). Inherited by all
-# getpipher repos.  gh secret set NPM_TOKEN --org getpipher
+# Uses npm OIDC trusted publishing (trusted publisher: getpipher/agent-statusline,
+# release.yml, no environment) — no token needed; npm CLI >= 11.5.1 required.
+# NPM_TOKEN is retained only as org fallback until OIDC is live-verified.
+# (Do not delete the org secret.)
 #
 # Idempotent: skips if the version is already on npm (safe to re-run, even
 # while npm is still staging the earlier publish — issue #6).
@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: write  # needed to create GitHub Releases on tag push
+  id-token: write  # needed for npm OIDC trusted publishing
 
 jobs:
   publish:
@@ -80,6 +81,20 @@ jobs:
 
       - run: pnpm install --frozen-lockfile --ignore-scripts
 
+      - name: Assert npm >= 11.5.1 (OIDC trusted publishing floor)
+        run: |
+          set -u
+          node -v
+          npm -v
+          # npm >= 11.5.1 and Node >= 22.14.0 are required for trusted publishing;
+          # Node 24's bundled npm (11.11.0) meets the floor. Fail loudly here
+          # rather than dying opaquely at Publish time.
+          npm_ver=$(npm -v)
+          if ! printf '%s\n11.5.1' "$npm_ver" | sort -V -C; then
+            echo "::error::npm $npm_ver is below the 11.5.1 floor required for npm OIDC trusted publishing — upgrade Node (bundled npm >= 11.5.1; Node 24 ships 11.11.0)"
+            exit 1
+          fi
+
       - name: Pins sync + lockstep
         run: bash scripts/check-pins.sh --no-probe
 
@@ -108,8 +123,9 @@ jobs:
       - name: Publish
         if: steps.check.outputs.skip != 'true'
         working-directory: packages/omp-renderer
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        # npm publish with no auth env: OIDC trusted publishing exchanges the
+        # job's id-token for a short-lived credential. Do not add --provenance:
+        # it is automatic for OIDC publishes from public repos/packages.
         # npm staging lag (issue #6): a version accepted seconds ago is invisible to the
         # `npm view` skip check above until npm serves it, so a re-run re-publishes and
         # dies with E409 "Cannot publish over previously staged version". That is the
