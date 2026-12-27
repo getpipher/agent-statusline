@@ -284,7 +284,7 @@ local function panelQuota(snap: any, now: number): any?
 			local reason = if type(panelRow.reason) == "string" then panelRow.reason else nil
 			if reason ~= nil then
 				rows[#rows + 1] = {
-					{ ui.span(panelRow.provider .. " " .. (panelRow.name or ""), "mono") },
+					{ ui.span(panelRow.name or panelRow.provider, "mono") },
 					{ ui.span(tostring(reason), "dim") },
 					{}, {}, {},
 				}
