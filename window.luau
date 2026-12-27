@@ -566,8 +566,7 @@ local function watcher(_cx: any?)
 		snapshot = s
 		rebuild()
 	elseif snapshot ~= nil then
-		local errors = if type(snapshot.errors) == "table" then snapshot.errors else nil
-		rebuildMoneyDigest(epochMs(), errors and errors.money)
+		rebuild() -- recheck deadlines in memory against retained snapshot
 	end
 	rotIdx += 1
 	tern.chrome.refresh()

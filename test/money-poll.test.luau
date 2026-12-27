@@ -83,7 +83,7 @@ moduleEnv.tern = {
 	getenv = function(name) return if name == "HOME" then "/test/home" else nil end,
 	pane = { list = function() return panes end },
 	log = { warn = function() error("unexpected publish warning", 0) end },
-	json = { decode = function(raw)
+	json = { array = function(t) return t or {} end, decode = function(raw)
 		decodeCalls += 1
 		if expectedRaw ~= nil then
 			assert(raw == expectedRaw, "chunks were lost or reordered")

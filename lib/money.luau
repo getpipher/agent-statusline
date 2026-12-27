@@ -166,7 +166,10 @@ local function windowsEnv(): { [string]: string }?
 	local groups, unsafeThrough = scope[1], scope[2]
 	if type(groups) ~= "table" then return nil end
 	local ivs = intervals.intervals(groups, epochMs(), unsafeThrough)
-	local okEncode, encoded = pcall(tern.json.encode, ivs)
+	if #ivs == 0 then
+		return { ASL_WINDOWS = "[]" }
+	end
+	local okEncode, encoded = pcall(tern.json.encode, tern.json.array(ivs))
 	if not okEncode or type(encoded) ~= "string" or encoded == "" then return nil end
 	return { ASL_WINDOWS = encoded }
 end

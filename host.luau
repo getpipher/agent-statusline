@@ -37,7 +37,13 @@ local function publish()
 	snapshot.config = if type(minutes) == "number" and minutes == minutes and minutes ~= math.huge and minutes ~= -math.huge and minutes > 0
 		then { escalateMinutes = minutes } else nil
 	if quotaState ~= nil and type(quotaState.quota) == "table" then
-		snapshot.quota = quotaState.quota
+		-- Tag empty arrays so tern.json encodes them as [] (not {}).
+		local q = quotaState.quota
+		tern.json.array(q.groups)
+		for _, g in ipairs(q.groups or {}) do
+			if type(g) == "table" then tern.json.array(g.limits) end
+		end
+		snapshot.quota = q
 	end
 	-- Attach spend onto the live groups (mutates limit tables in place), then frame.
 	if quotaState ~= nil then
@@ -51,13 +57,23 @@ local function publish()
 	end
 end
 
+local lastRequestedKey: string? = nil
 local function onQuotaEnvelope(env: any)
 	quotaState = quotaGroups.reconcile(quotaState, env, epochMs())
-	-- New eligible intervals (or changed cutoffs) may need a fresh scan.
+	-- Only re-poll when live eligibility (captured interval tuples) changes.
 	local groups = quotaState.quota and quotaState.quota.groups
 	if type(groups) == "table" then
-		local _ = money.intervals(groups, epochMs(), quotaState.unsafeThrough)
-		money.requestPoll()
+		local ivs = money.intervals(groups, epochMs(), quotaState.unsafeThrough)
+		local parts: { string } = {}
+		for _, iv in ipairs(ivs) do
+			parts[#parts + 1] = tostring(iv.provider) .. "\0" .. tostring(iv.handle) .. "\0" .. tostring(iv.id) .. "\0" .. tostring(iv.durationMs) .. "\0" .. tostring(iv.resetMs)
+		end
+		table.sort(parts)
+		local key = table.concat(parts, "\n")
+		if key ~= lastRequestedKey then
+			lastRequestedKey = key
+			money.requestPoll()
+		end
 	end
 	publish()
 end
@@ -99,6 +115,7 @@ local function seedMoney(): any
 			return nil -- malformed persisted shape; don't trust it
 		end
 	end
+	m.byWindow = nil -- legacy buckets are dropped; global totals preserved
 	return m
 end
 
@@ -300,14 +317,14 @@ end
 local panelDef = {
 	init = function(cx, _args, _saved)
 		local state: any = { closed = false, timer = nil }
-		state.timer = tern.timer(5000, function()
+		local arm: () -> ()
+		arm = function()
 			if state.closed then return end
 			pcall(function() cx:render() end)
-			state.timer = tern.timer(5000, function()
-				if state.closed then return end
-				pcall(function() cx:render() end)
-			end)
-		end)
+			if state.closed then return end
+			state.timer = tern.timer(5000, arm)
+		end
+		state.timer = tern.timer(5000, arm)
 		return state
 	end,
 	unmount = function(state, _cx)

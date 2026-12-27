@@ -884,9 +884,8 @@ test("fixture migration: legacy rows, then revision-2 group only (baseline reade
   assert.match(newLines.join("\n"), /limited/);
   assert.doesNotMatch(newLines.join("\n"), /zai|GO/);
   // Baseline (de53f00) reader/renderer: no quota rows, unrelated rows unchanged.
-  // Exported files are staged at /tmp/baseline-renderer by the Task 8 setup
-  // (git show de53f00:...); dynamic path keeps tsc from following them.
-  const baseDir = "/tmp/baseline-renderer";
+  // Isolated de53f00 baseline, committed in-repo (test/fixtures/baseline-de53f00/).
+  const baseDir = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "baseline-de53f00");
   const baseline = await import(baseDir + "/read.ts");
   const baselineRender = await import(baseDir + "/render.ts");
   const baseSnap = baseline.parseSnapshot(migratedJson)!;

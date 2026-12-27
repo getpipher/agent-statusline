@@ -59,6 +59,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/luau/luau"
           export PATH="$RUNNER_TEMP/luau:$PATH"
           luau test/quota-poll.test.luau
+          luau test/secret-isolation.test.luau
           luau test/money-poll.test.luau
           luau test/money-view.test.luau
           luau test/quota-groups.test.luau
