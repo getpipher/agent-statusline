@@ -58,23 +58,51 @@ export function evaluate(roster, samples) {
     if (i > 0 && (s.wall <= samples[i - 1].wall || s.mono <= samples[i - 1].mono)) return false;
     const inv = s.inventory;
     if (!inv || typeof inv !== 'object' || Array.isArray(inv) || inv.state !== 'ok' || inv.complete !== true || !Array.isArray(inv.reports)) return false;
-    // Newest copy per entry first; strictly older copies are ignored.
-    // At the newest fetchedAt, exactly one exact-set match is required.
-    const used = new Set();
-    for (const entry of roster) {
-      const want = new Set(entry.ids);
-      const candidates = inv.reports.filter(r => r?.provider === entry.provider && Number.isSafeInteger(r.fetchedAt));
-      if (candidates.length === 0) return false;
-      const newest = Math.max(...candidates.map(r => r.fetchedAt));
-      const atNewest = candidates.filter(r => r.fetchedAt === newest);
-      const exact = atNewest.filter(r => Array.isArray(r.limits) && r.limits.length === want.size
-        && new Set(r.limits.map(l => l?.id)).size === r.limits.length
-        && r.limits.every(l => l && typeof l.id === 'string' && want.has(l.id)));
-      if (exact.length !== 1) return false;
-      const r = exact[0];
-      if (used.has(r)) return false;
-      used.add(r);
+    // Per (provider, handle): newest fetchedAt wins; >1 copy at newest is
+    // ambiguous. Strictly older copies are ignored. Then match the
+    // handle-newest reports bijectively to roster entries by exact id set.
+    const rosterProviders = new Set(roster.map(e => e.provider));
+    const byHandle = new Map();
+    for (const r of inv.reports) {
+      if (!r || typeof r !== 'object' || Array.isArray(r) || !rosterProviders.has(r.provider)) continue;
       if (typeof r.handle !== 'string' || r.handle === '' || !Number.isSafeInteger(r.fetchedAt)) return false;
+      const k = `${r.provider}\0${r.handle}`;
+      const group = byHandle.get(k) ?? [];
+      group.push(r);
+      byHandle.set(k, group);
+    }
+    const representatives = [];
+    for (const group of byHandle.values()) {
+      const newest = Math.max(...group.map(r => r.fetchedAt));
+      const atNewest = group.filter(r => r.fetchedAt === newest);
+      if (atNewest.length !== 1) return false;
+      representatives.push(atNewest[0]);
+    }
+    // Bijective matching: entry -> representative index, augmenting-path.
+    const matchForRep = new Array(representatives.length).fill(-1);
+    const tryMatch = (entry, seen) => {
+      const want = new Set(entry.ids);
+      for (let j = 0; j < representatives.length; j++) {
+        if (seen.has(j)) continue;
+        const r = representatives[j];
+        if (r.provider !== entry.provider || !Array.isArray(r.limits) || r.limits.length !== want.size) continue;
+        if (new Set(r.limits.map(l => l?.id)).size !== r.limits.length) continue;
+        if (!r.limits.every(l => l && typeof l.id === 'string' && want.has(l.id))) continue;
+        seen.add(j);
+        if (matchForRep[j] === -1 || tryMatch(roster[matchForRep[j]], seen)) {
+          matchForRep[j] = roster.indexOf(entry);
+          return true;
+        }
+      }
+      return false;
+    };
+    for (let i = 0; i < roster.length; i++) {
+      if (!tryMatch(roster[i], new Set())) return false;
+    }
+    if (matchForRep.some(v => v === -1)) return false; // unmatched roster-provider report
+    for (let j = 0; j < representatives.length; j++) {
+      const entry = roster[matchForRep[j]];
+      const r = representatives[j];
       const key = `${entry.provider}\0${entry.slot}`;
       if (handles.has(key)) { if (handles.get(key) !== r.handle) return false; } else handles.set(key, r.handle);
       if (r.fetchedAt > s.wall) return false;

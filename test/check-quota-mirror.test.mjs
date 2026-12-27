@@ -118,3 +118,22 @@ test('CLI rejects a roster missing the known five before opening the DB', () => 
   assert.notEqual(r.status, 0);
   assert.match(r.stdout + r.stderr, /known five|roster/i);
 });
+
+test('two slots for one provider at different fetchedAt both pass', () => {
+  const roster = [
+    { provider: 'xai-oauth', slot: 1, ids: ['xai-oauth:credits:1w'] },
+    { provider: 'xai-oauth', slot: 2, ids: ['xai-oauth:product:grokbuild:1w'] },
+  ];
+  const samples = trace(roster, s => {
+    s.forEach(x => { x.inventory.reports[1].fetchedAt = x.wall - 30000; });
+  });
+  assert.equal(evaluate(roster, samples), true);
+});
+
+test('conflicting copy at newest fetchedAt with different id set blocks', () => {
+  const conflict = trace(FIVE, s => {
+    const r = s[60].inventory.reports[0];
+    s[60].inventory.reports.push({ provider: 'zai', handle: 'other', fetchedAt: r.fetchedAt, limits: [{ id: 'zai:5h', label: 'z', status: 'ok' }] });
+  });
+  assert.equal(evaluate(FIVE, conflict), false);
+});
