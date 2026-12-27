@@ -223,6 +223,14 @@ test("mirror: status only, stopped host and unknown revision", () => {
   assert.doesNotMatch(at(2,0).split("\n").find(line => line.includes("limited"))!, /NaN|0%|\$/);
   assert.doesNotMatch(at(3,0), /limited|zai|GO/);
 });
+
+test("limitSeg: status ok is hidden, limited still renders", () => {
+  const renderStatus = (status: string) => renderRows(parseSnapshot(JSON.stringify({
+    "asl/snapshot": { ...snap, quota: { revision: 2, state: "ok", groups: [{ provider: "new", handle: "a".repeat(64), name: "new", availability: "fresh", fetchedAt: NOW, limits: [{ id: "one", label: "daily", status }] }] } }
+  }))!, { theme, now: NOW }).join("\n");
+  assert.doesNotMatch(renderStatus("ok"), / ok\b/);
+  assert.match(renderStatus("limited"), /limited/);
+});
 test("rotation: provider block advances one group per render, ≥5 s apart (zai → GO → codex)", () => {
   const withCodex = { ...snap, codex: { fetchedMs: NOW, windows: [{ label: "5hrs", usagePct: 25, elapsedPct: 60, paceOverSec: -6300, resetMs: NOW + 7_200_000 }] } };
   resetRotationState();
