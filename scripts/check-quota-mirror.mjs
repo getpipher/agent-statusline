@@ -112,6 +112,7 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
   const startWall = Date.now(), startMono = process.hrtime.bigint();
   const monoMs = () => Number(process.hrtime.bigint() - startMono) / 1e6;
   function tick() {
+    const now = Date.now();
     samples.push({ wall: now, mono: Math.round(monoMs()), inventory: readReports(dbPath, key, now) });
     if (samples.length >= 121 && monoMs() >= MIN_SPAN_MS) return finish();
     setTimeout(tick, Math.max(0, samples.length * INTERVAL_MS - monoMs()));
