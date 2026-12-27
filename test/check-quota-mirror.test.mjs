@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { evaluate, firstFailure, runSchedule } from '../scripts/check-quota-mirror.mjs';
+import { evaluate, firstFailure, metrics, runSchedule } from '../scripts/check-quota-mirror.mjs';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 
@@ -186,4 +186,13 @@ test('firstFailure reports the first failing constraint', () => {
   assert.deepEqual(firstFailure(FIVE, divergence), { index: 60, reason: 'clock-divergence' });
   // Span: 120 samples (one short).
   assert.deepEqual(firstFailure(FIVE, good.slice(0, 120)), { index: -1, reason: 'insufficient-samples' });
+});
+
+test('metrics ignores older same-id-set copies and non-roster reports', () => {
+  const samples = trace(FIVE, s => {
+    const r = s[60].inventory.reports[0];
+    s[60].inventory.reports.push({ provider: r.provider, handle: r.handle, fetchedAt: r.fetchedAt - 15000, limits: r.limits });
+    s[60].inventory.reports.push({ provider: 'other-provider', handle: 'h', fetchedAt: s[60].wall - 300000, limits: [{ id: 'x', label: 'x', status: 'ok' }] });
+  });
+  assert.deepEqual(metrics(FIVE, samples), { samples: 121, maxAgeMs: 0, maxGapMs: 15000 });
 });
