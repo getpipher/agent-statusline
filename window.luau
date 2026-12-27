@@ -48,8 +48,11 @@ local function shortLabel(provider: string): string
 end
 
 -- Which candidate the status bar shows: advanced one notch per 5 s watcher
--- tick; the formatter indexes candidates[(rotIdx % #candidates) + 1].
-local rotIdx = 0
+-- tick; the formatter indexes candidates[(statusIdx % #candidates) + 1].
+
+local statusIdx = 0
+local currentTurnHandle: string? = nil
+local advanceWidget = false
 
 local EXPAND = "plugin.agent-statusline.expand"
 
@@ -244,11 +247,19 @@ local function rebuild()
 			if type(turn.bar) == "table" then bar = { value = turn.bar.usagePct / 100, text = (turn.name or turn.provider) .. " " .. math.floor(turn.bar.usagePct + 0.5) .. "%" } end
 			widgetGroups[#widgetGroups + 1] = { rows = rows, bar = bar, handle = turn.handle }
 	end
-	widgetQuotaBar = if #widgetGroups > 0 then widgetGroups[(rotIdx % #widgetGroups) + 1].bar else nil
+	local selected = quotaView.selectTurn(currentFrame.turns, currentTurnHandle, advanceWidget)
+	advanceWidget = false
+	if selected ~= nil then
+		currentTurnHandle = selected.handle
+		widgetQuotaBar = if type(selected.bar) == "table" then { value = selected.bar.usagePct / 100, text = (selected.name or selected.provider) .. " " .. math.floor(selected.bar.usagePct + 0.5) .. "%" } else nil
+		for _, g in ipairs(widgetGroups) do
+			if g.handle == selected.handle then widgetGroups = tern.json.array({ g }) break end
+		end
+	end
 end
 
 -- Pure chrome digests shared by Tern's renderers and Debug. They read only
--- prebuilt upvalues and pure helpers: no kv, no agents:list, no rotIdx change.
+-- prebuilt upvalues and pure helpers: no kv, no agents:list, no cursor change.
 local function statusCandidates(pane: any?): { any }
 	local candidates: { any } = {}
 	if segPrayer then
@@ -276,11 +287,10 @@ local function quotaWidgetRows(pane: any?): { any }
 	for _, r in widgetMoneyRest do
 		rows[#rows + 1] = r
 	end
-	-- Quota rows: ALL rows of the provider group the rotIdx notch points at —
+	-- Quota rows: ALL rows of the selected turn —
 	-- the same index quotaWidgetBar uses, so pill and card never split.
 	if #widgetGroups > 0 then
-		local g = widgetGroups[(rotIdx % #widgetGroups) + 1]
-		for _, r in (g :: any).rows do
+		for _, r in (widgetGroups[1] :: any).rows do
 			rows[#rows + 1] = r
 		end
 	end
@@ -289,7 +299,7 @@ local function quotaWidgetRows(pane: any?): { any }
 	end
 	rows[#rows + 1] = {
 		id = "refresh",
-		text = "Force quota/deen/money polls",
+		text = "Local reread (quota/deen/money)",
 		tone = "muted",
 		actions = tern.json.array({ { id = "refresh", label = "Refresh" } }),
 	}
@@ -297,22 +307,19 @@ local function quotaWidgetRows(pane: any?): { any }
 end
 
 local function quotaWidgetBar(_pane: any?): any?
-	if #widgetGroups > 0 then
-		return widgetGroups[(rotIdx % #widgetGroups) + 1].bar
-	end
 	return widgetQuotaBar
 end
 
 -- ── formatters: compose per focused pane from upvalues (4 ms budget) ────
 -- ONE segment: candidates in fixed order (prayer · every money window ·
--- every quota window of all enabled providers), showing the rotIdx-th —
+-- every quota window of all enabled providers), showing the statusIdx-th —
 -- a 5 s rotating bar, one slot at a time, so nothing truncates.
 tern.chrome.status(function(pane)
 	local candidates = statusCandidates(pane)
 	if #candidates == 0 then
 		return nil
 	end
-	return { candidates[(rotIdx % #candidates) + 1] }
+	return { candidates[(statusIdx % #candidates) + 1] }
 end)
 
 tern.chrome.widget("quota", {
@@ -366,7 +373,7 @@ tern.command({
 	title = "Refresh",
 	run = function(cx)
 		if bridge.requestRefresh() then
-			cx:toast("info", "Refresh requested")
+			cx:toast("info", "Local reread requested — quotas re-read from omp reports, not re-fetched upstream")
 		else
 			cx:toast("error", "Refresh request failed — no channel landed")
 		end
@@ -423,12 +430,12 @@ tern.command({
 		for _, c in ipairs(frame.choices or {}) do if type(c) == "string" then choices[#choices + 1] = c end end
 		if #choices == 0 then cx:toast("info", "No quota providers discovered yet") return end
 		local answers: { [string]: boolean } = {}
-		local function parseToggle(value: any): (boolean?, boolean)
-			if type(value) ~= "string" or value == "" then return nil, false end
+		local function parseToggle(value: any): (boolean?, boolean, boolean)
+			if type(value) ~= "string" or value == "" then return nil, false, true end
 			local v = (value :: string):lower()
-			if v == "on" then return true, false end
-			if v == "off" then return false, false end
-			return nil, true
+			if v == "on" then return true, false, false end
+			if v == "off" then return false, false, false end
+			return nil, true, true
 		end
 		local function ask(idx: number, cxN: any)
 			if idx > #choices then
@@ -440,9 +447,12 @@ tern.command({
 			end
 			local provider = choices[idx]
 			cxN:prompt({ placeholder = provider .. " in rotation? on/off" }):next(function(value, _e, cxNext)
-				local v, bad = parseToggle(value)
-				if bad then cxNext:toast("error", provider .. " needs on or off"); return end
-				if v ~= nil then answers[provider] = v end
+				local v, bad, aborted = parseToggle(value)
+				if aborted then
+					if bad then cxNext:toast("error", provider .. " needs on or off") else cxNext:toast("info", "Cancelled — rotation unchanged") end
+					return -- abort chain without storing
+				end
+				answers[provider] = v
 				ask(idx + 1, cxNext)
 			end)
 		end
@@ -500,7 +510,7 @@ tern.command({
 		end
 		local showing: any = tern.json.null
 		if #candidates > 0 then
-			showing = tostring(candidates[(rotIdx % #candidates) + 1].text)
+			showing = tostring(candidates[(statusIdx % #candidates) + 1].text)
 		end
 		local rows = quotaWidgetRows(pane)
 		local rowTexts: { any } = tern.json.array({})
@@ -539,7 +549,8 @@ local function watcher(_cx: any?)
 	elseif snapshot ~= nil then
 		rebuild() -- recheck deadlines in memory against retained snapshot
 	end
-	rotIdx += 1
+	statusIdx += 1
+	advanceWidget = true
 	tern.chrome.refresh()
 	tern.timer(5000, watcher)
 end

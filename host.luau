@@ -304,9 +304,17 @@ local function panelQuota(snap: any, now: number): any?
 			end
 		end
 	end
-	local ageText = "no source data"
+	local ageText = "source: omp quota reports · no data"
 	if type(snap.quota) == "table" then
-		ageText = if snap.quota.state == "ok" then "source: omp quota reports" else "source: omp quota reports (" .. tostring(snap.quota.state) .. ")"
+		local newest: number? = nil
+		for _, g in ipairs(snap.quota.groups or {}) do
+			if type(g) == "table" and type(g.fetchedAt) == "number" and (newest == nil or g.fetchedAt > newest) then newest = g.fetchedAt end
+		end
+		if newest ~= nil then
+			ageText = "source: omp quota reports · " .. format.formatSpan(now - newest) .. " old"
+		else
+			ageText = "source: omp quota reports (" .. tostring(snap.quota.state) .. ") · local reread only"
+		end
 	end
 	if #rows == 0 then
 		return ui.card({ ui.span("Quota", "strong") }, { ui.text({ ui.span(ageText, "muted") }) })

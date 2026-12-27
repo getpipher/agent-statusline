@@ -351,8 +351,7 @@ update §1–§2 in the same change:
       and session switch (re-register on `session_switch` if removed).
 - [ ] **kv landing test:** toggle Rotate Subs via the palette, verify
       `asl/config` in kv and `config.json` agree, then **restore** the
-      original setting. Never test with keys; `asl/keys` absence is the
-      known file-bridge justification, not a regression.
+      original setting. Never test with keys; no key files are read or written by the quota mirror.
 - [ ] **Checks:** `pnpm -C packages/omp-renderer typecheck` and
       `pnpm -C packages/omp-renderer test:run` green; confirm the pane
       `asl` stamp matches the renderer version actually installed

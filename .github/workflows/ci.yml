@@ -60,6 +60,7 @@ jobs:
           export PATH="$RUNNER_TEMP/luau:$PATH"
           luau test/quota-poll.test.luau
           luau test/secret-isolation.test.luau
+          bash test/secret-isolation.sh
           luau test/money-poll.test.luau
           luau test/money-view.test.luau
           luau test/quota-groups.test.luau
