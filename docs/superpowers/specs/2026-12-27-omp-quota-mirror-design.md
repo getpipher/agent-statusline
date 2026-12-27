@@ -1,6 +1,6 @@
 # Quota subscriptions — mirror omp reports in agent-statusline
 
-**Draft for review.** The full mirror is the user's choice. The policies and gates below are proposals, not approval to build or cut over.
+**Draft for review.** The user chose the full mirror and a permanent omp `usage.refreshInterval=1m`. The remaining policies and gates are proposals, not approval to build or cut over.
 
 ## Intent / why
 
@@ -28,9 +28,29 @@ No new provider clients, auth discovery, Usage UI scraping, quota history, billi
 
 Observed in omp **19.8.14**, not a public API: the active profile's `agent.db` has `usage_cache:report:` entries (including versioned forms) and `usage_cache:guarded-report:` entries (Stencil). JSON `value` supplies `provider`, `fetchedAt` (ms) and `limits[]` with `id`, `label`, `status`, `amount.usedFraction` and `window.{id,label,durationMs,resetsAt}`. Timing can be null. The 24-hour retention period is **not** freshness. Roughly hourly `usage_history` is not a live source. Neither cache presence nor opening Usage once establishes a refresh schedule.
 
+### Why one minute
+
+In omp 19.8.14 the interactive status-line timer runs while the session is open, even with Usage closed. Cache hits and backoff affect refreshes. Processes can interleave writes; deduplication is instance-local, so more panes may increase traffic. Only advancing report `fetchedAt` counts for source liveness, not the timer, Tern's local reread, hourly coalesced history or Usage's **Updated** (newest report only). Partial headers can advance Codex or Stencil timestamps without refreshing every limit.
+
+Two passive 30-minute observations (121 samples each, 15 seconds apart) showed stable expected limit counts and no observed 360-second breaches. The 1m trial changed only one session. Maximum observed source gaps, in seconds:
+
+| Provider | 5m baseline, including start-straddling gaps | 1m trial, fully in-trial gaps only |
+| --- | ---: | ---: |
+| zai | 319.49 | 62.75 |
+| GO | 319.42 | 62.77 |
+| codex | 351.63 | 67.16 |
+| stencil | 319.47 | 75.36 |
+| xAI | 319.48 | 62.61 |
+
+The 1m median in-trial gap was about 62.5 seconds. With those different boundaries (the trial excludes a 280.688-second Codex crossing), worst-case observed headroom to 360 seconds was 284.64 seconds versus 8.37 seconds at 5m. These samples are not an SLA, proof of device-wide idleness or a count of outbound requests.
+
+### Formal pre-cutover gate — not yet passed
+
+Require the permanent `usage.refreshInterval=1m` setting and one interactive omp instance for the baseline. For a separate multi-pane run, declare the instance count and each setting; do not substitute combined writes for single-instance evidence.
+
 **Before retiring any poller**, establish the expected roster independently of the database cache. After a successful manual refresh in omp Usage, inventory provider/account groups and their limits using local opaque account slots only. Record no identities, secrets or account metadata. Compare with existing statusline coverage and the user's known five: zai, GO, Codex, Stencil and xAI (credits, build and chat). Resolve discrepancies explicitly before proceeding. If Usage cannot distinguish multiple accounts or coverage is otherwise unknown, block the gate; never use cache contents to define the expected set.
 
-Close Usage, then start the clock. Observe at least 30 continuous minutes with omp idle, without requests, refreshes or UI activity. Sample read-only, tracking actual advancing `fetchedAt` values for every expected group, including guarded reports and xAI. Require the expected limits, fresh coverage at both edges and no gap over six minutes per provider/account throughout; repeated reads of one timestamp do not count. Record only sanitized coverage, ages and maximum gaps. A roster change invalidates the run: establish a new baseline and restart the full observation.
+Close Usage, then start the clock. Observe at least 30 continuous minutes with omp idle, without user requests, manual refreshes or UI activity. Sample read-only, tracking actual advancing `fetchedAt` values for every expected group, including guarded reports and xAI. Require the expected limits, fresh coverage at both edges and no gap over six minutes per provider/account throughout; repeated reads of one timestamp do not count. Record only sanitized coverage, ages and maximum gaps. Sleep, clock jumps, interaction or roster changes invalidate the run: rebaseline and restart the full observation.
 
 Missing coverage, an unverified source or a failed threshold blocks cutover: **stop and return to the user**. Do not ship a partial mirror, switch to hybrid or relax the threshold. A pass is evidence for that version and environment, not a future guarantee. Recheck on omp pin/schema changes.
 
@@ -49,6 +69,8 @@ A confirmed empty limit set or absence from two consecutive complete, successful
 ## Proposed presentation and controls
 
 Use raw IDs throughout, with presentation aliases (`opencode-go` → GO, `openai-codex` → codex, `xai-oauth` → xai). Migrate existing `opencode`/`codex` rotation preferences to their raw IDs; preserve zai and stencil. Unknown providers default on and use a safe compact name. Derive generic labels from report/window labels, disambiguating collisions with stable limit IDs. Aliases are optional polish, never admission criteria.
+
+Map verified stable limit IDs to the existing display labels: zai, codex and stencil each keep `5hrs` / `7DAY`; GO keeps `5hrs` / `7DAY` / `MONTH`. These are presentation aliases only, not timing inputs. Keep xAI's three distinct IDs on one turn:
 
 | xAI limit ID | Row head, in order |
 | --- | --- |
@@ -72,6 +94,8 @@ Show usage from a valid fraction; otherwise show meaningful safe status only. Re
 
 Refresh requests a local reread, **not** an upstream fetch; say so in the palette and panel. Preserve existing money/prayer refresh and unrelated Config settings. Remove quota key prompts and direct polling knobs at cutover; ignore obsolete settings without reading, migrating or deleting stored secrets. Subscription management stays in omp.
 
+If omp safely exposes a slower or disabled refresh setting, show a visible cadence warning in the panel. Never infer settings from observed gaps or require config or secret reads. When the setting is unknown, report freshness by actual source age alone.
+
 ## Proposed spend contract
 
 Carry raw provider ID, group identity, stable limit ID, explicit `durationMs` and `resetMs` through the scan request and result. Join actual session provider IDs over `[resetMs − durationMs, resetMs)`, never display labels. Reconcile against the live eligible set at publish time. If discovery or rollover changes that set mid-scan, discard unmatched results, clear obsolete attachments and coalesce a follow-up scan for new intervals. Never reuse spend across identities, expired intervals or changed durations.
@@ -84,6 +108,7 @@ Use a new quota schema revision with an explicit reader gate. During deployment,
 
 - Synthetic SQLite fixtures: normal, versioned and guarded reports, old retained rows, equal-label limits, duplicates, multiple accounts, malformed data, lock contention, empty inventories and schema drift. Assert minimal projection and sanitized failure output with sentinel secrets.
 - Clock-controlled host and client tests: six-minute boundary, stopped publisher, expiry during rotation, failure/recovery, deletion and rediscovery, old/new reader combinations and persisted opt-outs. Check exact interval edges, changed durations, stale scanner results and no duplicate xAI spend.
+- Separately from the idle gate, test sleep/wake and network loss/recovery. Verify expired values disappear and fresh reports restore them without a restart.
 - User walkthrough after the idle gate: add a previously unknown subscription in omp, observe it on both surfaces without editing config, toggle it off/on, switch panes, inspect the panel and refresh without changing source age. Verify all three xAI rows on one turn at normal and narrow widths. Remove the subscription in omp; verify retirement when the source drops it and stale handling while retained. Check existing providers, non-quota rows and controls through restart.
 
 ## Left to the builder
