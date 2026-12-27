@@ -173,4 +173,13 @@ local pn = Q.reconcile(nil,{state="ok",complete=false,reports={
   {provider="zai",handle="z",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}},
 }},t)
 assert(pn.quota.groups[1].provider == "zai" and pn.quota.groups[1].name == "zai" and pn.quota.groups[2].provider == "xai-oauth")
+-- partial empty-limits report for retired handle above cutoff must NOT clear tombstone
+local rt1 = Q.reconcile(nil,{state="ok",complete=true,reports={{provider="zai",handle="dead",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}}}},t)
+rt1 = Q.reconcile(rt1,{state="ok",complete=true,reports={}},t)
+rt1 = Q.reconcile(rt1,{state="ok",complete=true,reports={}},t)
+assert(#rt1.quota.groups == 0 and rt1._retired["zai\0dead"] == true)
+local rt2 = Q.reconcile(rt1,{state="ok",complete=false,reports={{provider="zai",handle="dead",fetchedAt=t+10,limits={}}}},t+10)
+assert(#rt2.quota.groups == 0 and rt2._retired["zai\0dead"] == true and rt2.unsafeThrough["zai"] == t)
+local rt3 = Q.reconcile(rt2,{state="ok",complete=false,reports={{provider="zai",handle="dead",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}}}},t)
+assert(#rt3.quota.groups == 0)
 print("quota-groups: ok")

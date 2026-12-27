@@ -195,15 +195,15 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 			elseif st._retired[key] and rep.fetchedAt <= (st.unsafeThrough[rep.provider] or 0) then
 				matched[key] = true -- tombstoned: do not republish
 			else
-				local wasRetired = st._retired[key] ~= nil
-				local wasQuarantined = st._quarantined[key] ~= nil
 				if not st._seen[rep.provider] then st._seen[rep.provider] = {} end
 				if not st._seen[rep.provider][rep.handle] then st._seen[rep.provider][rep.handle] = true end
-				if wasRetired or wasQuarantined then
-					st._retired[key] = nil; st._quarantined[key] = nil
-					markUnsafe(rep.provider)
-				end
 				if #(rep.limits or {}) > 0 then
+					local wasRetired = st._retired[key] ~= nil
+					local wasQuarantined = st._quarantined[key] ~= nil
+					if wasRetired or wasQuarantined then
+						st._retired[key] = nil; st._quarantined[key] = nil
+						markUnsafe(rep.provider)
+					end
 					local ng = { provider = rep.provider, handle = rep.handle, fetchedAt = rep.fetchedAt, limits = sortedViews(rep.provider, rep.limits), availability = ageAvail(rep.fetchedAt) }
 					groups[#groups + 1] = ng; byKey[key] = ng
 				end
