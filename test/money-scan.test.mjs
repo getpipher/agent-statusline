@@ -409,3 +409,19 @@ test('raw newcomer includes start but excludes reset', () => {
     assert.equal(intervalSpend(db,'{'), undefined);
   } finally { db.close(); }
 });
+
+test('same handle aggregates multiple ids independently', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(`CREATE TABLE entries(provider,stamp,usd,tokens);
+      INSERT INTO entries VALUES ('new',5,1,10),('new',15,2,20),('new',25,4,40)`);
+    const five = {provider:'new',handle:'a',id:'5hrs',durationMs:10,resetMs:20};
+    const week = {provider:'new',handle:'a',id:'week',durationMs:30,resetMs:30};
+    assert.deepEqual(intervalSpend(db, JSON.stringify([five, week])), [
+      {...five, usd: 2, tokens: 20},
+      {...week, usd: 7, tokens: 70},
+    ]);
+    // Same identity with a conflicting resetMs is still rejected.
+    assert.deepEqual(intervalSpend(db, JSON.stringify([five, {...five, resetMs: 25}])), []);
+  } finally { db.close(); }
+});

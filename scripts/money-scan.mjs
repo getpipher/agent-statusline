@@ -285,21 +285,15 @@ export function intervalSpend(db, raw) {
     seen.add(key);
     deduped.push({ provider, handle, id, durationMs, resetMs });
   }
-  // Reject conflicting identities: same (provider,id,resetMs) with different
-  // durationMs, or same (provider,handle) with different id/resetMs/durationMs.
+  // Reject conflicting identities: same (provider, handle, id) with a
+  // different durationMs or resetMs. Distinct ids under one handle are
+  // normal (e.g. 5hrs + week windows for one account).
   const identity = new Map();
   for (const w of deduped) {
-    const identityKey = JSON.stringify([w.provider, w.id, w.resetMs]);
+    const identityKey = JSON.stringify([w.provider, w.handle, w.id]);
     const previous = identity.get(identityKey);
-    if (previous && previous.durationMs !== w.durationMs) return [];
+    if (previous && (previous.durationMs !== w.durationMs || previous.resetMs !== w.resetMs)) return [];
     if (previous === undefined) identity.set(identityKey, w);
-  }
-  const handleIdentity = new Map();
-  for (const w of deduped) {
-    const handleKey = JSON.stringify([w.provider, w.handle]);
-    const previous = handleIdentity.get(handleKey);
-    if (previous && (previous.id !== w.id || previous.resetMs !== w.resetMs || previous.durationMs !== w.durationMs)) return [];
-    if (previous === undefined) handleIdentity.set(handleKey, w);
   }
   // Multiple handles per provider (after dedup) reject the whole spec.
   for (const w of deduped) {
