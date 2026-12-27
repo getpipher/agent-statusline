@@ -28,6 +28,9 @@ jobs:
       - name: Money scan tests
         run: node --test test/money-scan.test.mjs
 
+      - name: Quota reports tests
+        run: node --test test/quota-reports.test.mjs
+
       - run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Typecheck
