@@ -131,6 +131,45 @@ function metrics(samples) {
   return { samples: samples.length, maxAgeMs: maxAge, maxGapMs: maxGap };
 }
 
+function waitUntil(deadline, now) {
+  return new Promise(resolve => {
+    const arm = () => {
+      const remaining = deadline - now();
+      if (remaining <= 0) return resolve();
+      setTimeout(() => { if (now() < deadline) arm(); else resolve(); }, Math.ceil(remaining) + 1);
+    };
+    arm();
+  });
+}
+
+// Deadline-aligned sampler: tick i fires at origin + i*intervalMs, never early.
+// `now` is a monotonic ms clock (injectable); `sample(i, monoMs)` records.
+export async function runSchedule({ intervalMs, count, now, sample }) {
+  const taken = [];
+  const origin = now();
+  taken.push(sample(0, now()));
+  for (let i = 1; i < count; i++) {
+    await waitUntil(origin + i * intervalMs, now);
+    taken.push(sample(i, now()));
+  }
+  return taken;
+}
+
+function firstFailure(samples) {
+  if (!Array.isArray(samples) || samples.length === 0) return { index: -1, reason: 'no-samples' };
+  const startMono = samples[0].mono;
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    if (!s || !Number.isSafeInteger(s.wall) || !Number.isSafeInteger(s.mono)) return { index: i, reason: 'bad-timestamp' };
+    if (i > 0 && (s.wall <= samples[i - 1].wall || s.mono <= samples[i - 1].mono)) return { index: i, reason: 'frozen-clock' };
+    if (s.mono < startMono + i * INTERVAL_MS) return { index: i, reason: 'early-tick' };
+    if (s.mono - (startMono + i * INTERVAL_MS) > MAX_LATE_MS) return { index: i, reason: 'late-tick' };
+    const inv = s.inventory;
+    if (!inv || inv.state !== 'ok' || inv.complete !== true) return { index: i, reason: 'incomplete-inventory' };
+  }
+  return null;
+}
+
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   let roster;
   try { roster = JSON.parse(readFileSync(0, 'utf8')); } catch { roster = null; }
@@ -140,20 +179,18 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
   }
   const dbPath = resolveProfile(process.env);
   const key = randomBytes(32); // one key, in memory only, whole run
-  const samples = [];
-  const startWall = Date.now(), startMono = process.hrtime.bigint();
+  const startMono = process.hrtime.bigint();
   const monoMs = () => Number(process.hrtime.bigint() - startMono) / 1e6;
-  function tick() {
-    const now = Date.now();
-    samples.push({ wall: now, mono: Math.round(monoMs()), inventory: readReports(dbPath, key, now) });
-    if (samples.length >= 121 && monoMs() >= MIN_SPAN_MS) return finish();
-    setTimeout(tick, Math.max(0, samples.length * INTERVAL_MS - monoMs()));
-  }
-  function finish() {
-    const ok = evaluate(roster, samples);
-    const out = { ok, coverage: Object.fromEntries(roster.map(e => [e.provider, e.ids])), ...metrics(samples) };
-    process.stdout.write(`${JSON.stringify(out)}\n`);
-    process.exit(ok ? 0 : 1);
-  }
-  tick();
+  const samples = await runSchedule({
+    intervalMs: INTERVAL_MS, count: 121, now: monoMs,
+    sample: () => {
+      const now = Date.now();
+      return { wall: now, mono: Math.round(monoMs()), inventory: readReports(dbPath, key, now) };
+    },
+  });
+  const ok = evaluate(roster, samples);
+  const out = { ok, coverage: Object.fromEntries(roster.map(e => [e.provider, e.ids])), ...metrics(samples) };
+  if (!ok) out.failure = firstFailure(samples);
+  process.stdout.write(`${JSON.stringify(out)}\n`);
+  process.exit(ok ? 0 : 1);
 }

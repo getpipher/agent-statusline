@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
+import { evaluate, runSchedule } from '../scripts/check-quota-mirror.mjs';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { evaluate } from '../scripts/check-quota-mirror.mjs';
 
 const BASE = 1800000000000;
 const XAI_IDS = ['xai-oauth:credits:1w', 'xai-oauth:product:grokbuild:1w', 'xai-oauth:product:grokchat:1w'];
@@ -136,4 +136,16 @@ test('conflicting copy at newest fetchedAt with different id set blocks', () => 
     s[60].inventory.reports.push({ provider: 'zai', handle: 'other', fetchedAt: r.fetchedAt, limits: [{ id: 'zai:5h', label: 'z', status: 'ok' }] });
   });
   assert.equal(evaluate(FIVE, conflict), false);
+});
+
+test('runSchedule fires every tick at or after its monotonic deadline', async () => {
+  const t0 = performance.now();
+  const now = () => performance.now() - t0;
+  const seen = [];
+  const taken = await runSchedule({
+    intervalMs: 50, count: 50, now,
+    sample: (i, mono) => { seen.push([i, mono]); return mono; },
+  });
+  assert.equal(taken.length, 50);
+  for (const [i, mono] of seen) assert.ok(mono >= i * 50, `tick ${i} fired early at ${mono}`);
 });
