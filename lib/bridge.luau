@@ -41,6 +41,18 @@ local function finite(v: any): boolean
 	return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
 end
 
+local function structurallyEqual(a: any, b: any): boolean
+	if type(a) ~= type(b) then return false end
+	if type(a) ~= "table" then return a == b end
+	for k, v in pairs(a) do
+		if not structurallyEqual(v, b[k]) then return false end
+	end
+	for k in pairs(b) do
+		if a[k] == nil then return false end
+	end
+	return true
+end
+
 function M.storeConfig(cfg: any): boolean
 	pcall(tern.kv.set, "asl/config", cfg)
 	local path = dataPath("config")
@@ -58,14 +70,11 @@ function M.storeConfig(cfg: any): boolean
 	if saved == nil then
 		return false
 	end
-	for member, value in cfg do
-		if saved[member] ~= value then
-			return false
-		end
+	if not structurallyEqual(saved, cfg) then
+		return false
 	end
 	return true
 end
-
 function M.readConfig(): any
 	local saved = readJsonFile(dataPath("config"))
 	if saved ~= nil then

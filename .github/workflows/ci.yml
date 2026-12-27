@@ -67,3 +67,4 @@ jobs:
           luau test/quota-stencil.test.luau
           luau test/quota-ompauth.test.luau
           luau test/quota-groups.test.luau
+          luau test/quota-view.test.luau
