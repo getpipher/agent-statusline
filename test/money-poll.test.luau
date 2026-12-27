@@ -6,6 +6,76 @@ local epochMs = 1795057200000
 local spawnError, decoded, expectedRaw, lastEncoded, lastSpawnEnv
 local decodeCalls = 0
 local panes = { { program = "sh", cwd = "/another/repo" }, { program = "omp", cwd = "/projects/my-repo/" } }
+
+-- money_intervals: credits only; changed duration clears
+local m = require('../lib/money_intervals')
+local limits = {}
+for _, id in {'xai-oauth:credits:1w','xai-oauth:product:grokbuild:1w','xai-oauth:product:grokchat:1w'} do
+  table.insert(limits,{id=id,label='same',status='ok',durationMs=604800000,resetMs=epochMs+1000})
+end
+local groups = {{provider='xai-oauth',handle='a',name='xai',availability='fresh',fetchedAt=epochMs,limits=limits}}
+local cutoffs = {}
+local rows = m.intervals(groups,epochMs,cutoffs)
+assert(#rows==1 and rows[1].id==limits[1].id)
+rows[1].usd,rows[1].tokens=2,40
+m.attachSpend(rows,epochMs,groups,cutoffs)
+assert(limits[1].usd==2 and not limits[2].usd and not limits[3].usd)
+groups[1].handle='b'
+m.attachSpend(rows,epochMs,groups,cutoffs)
+assert(not limits[1].usd and not limits[1].tokens)
+groups[1].handle='a'
+m.attachSpend(rows,epochMs,groups,cutoffs)
+assert(limits[1].usd==2)
+limits[1].durationMs-=1
+m.attachSpend(rows,epochMs,groups,cutoffs)
+assert(not limits[1].usd and not limits[1].tokens)
+-- account_switch_blocks_rescan: A retired; even a new B result includes A's history.
+groups[1].handle='b'
+cutoffs['xai-oauth']=epochMs
+rows[1].handle,rows[1].durationMs='b',limits[1].durationMs
+assert(#m.intervals(groups,epochMs,cutoffs)==0)
+m.attachSpend(rows,epochMs,groups,cutoffs)
+assert(not limits[1].usd and not limits[1].tokens)
+limits[1].resetMs=epochMs+1000+limits[1].durationMs
+groups[1].fetchedAt=epochMs+1000
+assert(#m.intervals(groups,epochMs+1000,cutoffs)==1)
+
+-- second handle suppresses provider even when its limits are empty/expired
+local second = {{provider='zai',handle='a',availability='fresh',fetchedAt=epochMs,limits={{id='zai:credits:5h',durationMs=18000000,resetMs=epochMs+1000}}},
+  {provider='zai',handle='b',availability='fresh',fetchedAt=epochMs,limits={}}}
+assert(#m.intervals(second,epochMs,{})==0)
+-- ambiguous provider suppressed; stale and expired limits suppressed
+local amb = {{provider='zai',handle='a',availability='ambiguous',fetchedAt=epochMs,limits={{id='zai:credits:5h',durationMs=18000000,resetMs=epochMs+1000}}}}
+assert(#m.intervals(amb,epochMs,{})==0)
+local stale = {{provider='zai',handle='a',availability='stale',fetchedAt=epochMs-360001,limits={{id='zai:credits:5h',durationMs=18000000,resetMs=epochMs+1000}}}}
+assert(#m.intervals(stale,epochMs,{})==0)
+local expired = {{provider='zai',handle='a',availability='fresh',fetchedAt=epochMs,limits={{id='zai:credits:5h',durationMs=18000000,resetMs=epochMs}}}}
+assert(#m.intervals(expired,epochMs,{})==0)
+-- missing timing: no duration or no reset
+local noTim = {{provider='zai',handle='a',availability='fresh',fetchedAt=epochMs,limits={{id='zai:credits:5h',resetMs=epochMs+1000},{id='zai:credits:1w',durationMs=604800000}}}}
+assert(#m.intervals(noTim,epochMs,{})==0)
+-- independent horizons: distinct durations both eligible
+local horizons = {{provider='zai',handle='a',availability='fresh',fetchedAt=epochMs,limits={
+  {id='zai:credits:5h',durationMs=18000000,resetMs=epochMs+1000},
+  {id='zai:credits:1w',durationMs=604800000,resetMs=epochMs+1000}}}}
+assert(#m.intervals(horizons,epochMs,{})==2)
+-- overlapping products: same interval, distinct ids, not credits -> suppressed
+local overlap = {{provider='zai',handle='a',availability='fresh',fetchedAt=epochMs,limits={
+  {id='zai:a',durationMs=18000000,resetMs=epochMs+1000},
+  {id='zai:b',durationMs=18000000,resetMs=epochMs+1000}}}}
+assert(#m.intervals(overlap,epochMs,{})==0)
+-- duplicate ids suppressed
+local dup = {{provider='zai',handle='a',availability='fresh',fetchedAt=epochMs,limits={
+  {id='zai:credits:5h',durationMs=18000000,resetMs=epochMs+1000},
+  {id='zai:credits:5h',durationMs=18000000,resetMs=epochMs+1000}}}}
+assert(#m.intervals(dup,epochMs,{})==0)
+-- duplicate Spend replies rejected; single reply attaches exactly once
+local single = {{provider='zai',handle='a',availability='fresh',fetchedAt=epochMs,limits={{id='zai:credits:5h',durationMs=18000000,resetMs=epochMs+1000}}}}
+local spend = {provider='zai',handle='a',id='zai:credits:5h',durationMs=18000000,resetMs=epochMs+1000,usd=1,tokens=10}
+m.attachSpend({spend,spend},epochMs,single,{})
+assert(not single[1].limits[1].usd)
+m.attachSpend({spend},epochMs,single,{})
+assert(single[1].limits[1].usd==1 and single[1].limits[1].tokens==10)
 local moduleEnv = getfenv(money.start)
 local privateDiagnostic = "private diagnostic"
 moduleEnv.tern = {
