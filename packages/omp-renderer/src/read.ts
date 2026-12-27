@@ -65,9 +65,38 @@ export interface AslDeen {
   computedAtMs?: number;
 }
 
+export interface AslQuotaLimit {
+  id: string;
+  label: string;
+  status?: string;
+  windowId?: string;
+  windowLabel?: string;
+  usagePct?: number;
+  durationMs?: number;
+  resetMs?: number;
+  usd?: number;
+  tokens?: number;
+}
+
+export interface AslQuotaGroup {
+  provider: string;
+  handle: string;
+  name: string;
+  fetchedAt: number;
+  availability: string;
+  limits: AslQuotaLimit[];
+}
+
+export interface AslQuota {
+  revision: number;
+  state: "ok" | "unavailable" | "incompatible";
+  groups: AslQuotaGroup[];
+}
+
 export interface AslSnapshot {
   seq: number;
   updatedMs: number;
+  quota?: AslQuota;
   money?: AslMoney;
   zai?: AslProvider;
   opencode?: AslProvider;
@@ -208,6 +237,21 @@ export function parseRotateConfig(raw: string | null): RotateConfig {
   if (typeof obj !== "object" || obj === null) return {};
   const o = obj as Record<string, unknown>;
   const out: RotateConfig = {};
+  const byProvider: Record<string, RotateToggle> = {};
+  const set = (key: string, v: RotateToggle) => { byProvider[key] = v; };
+  if (o.rotZai !== undefined) set("zai", o.rotZai as RotateToggle);
+  if (o.rotOpen !== undefined) set("opencode-go", o.rotOpen as RotateToggle);
+  if (o.rotCodex !== undefined) set("openai-codex", o.rotCodex as RotateToggle);
+  if (o.rotStencil !== undefined) set("stencil", o.rotStencil as RotateToggle);
+  // Explicit per-provider map (rotateSubs) wins over legacy keys.
+  const subs = o.rotateSubs;
+  if (typeof subs === "object" && subs !== null) {
+    for (const [k, v] of Object.entries(subs as Record<string, unknown>)) {
+      if (typeof k === "string" && k.length > 0) byProvider[k] = v as RotateToggle;
+    }
+  }
+  if (typeof subs === "object" && subs !== null && Object.keys(subs).length > 0) out.byProvider = byProvider;
+  // Legacy aliases preserved for old call sites.
   if (o.rotZai !== undefined) out.zai = o.rotZai as RotateToggle;
   if (o.rotOpen !== undefined) out.opencode = o.rotOpen as RotateToggle;
   if (o.rotCodex !== undefined) out.codex = o.rotCodex as RotateToggle;
@@ -227,6 +271,45 @@ function readRotateFile(path: string): RotateConfig {
 
 // One boundary parse of the tern.kv JSON (object key → value), then per-field
 // typeof checks on the "asl/snapshot" member. Anything malformed → null.
+function quotaLimit(v: unknown): AslQuotaLimit | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const l = v as Record<string, unknown>;
+  const id = str(l.id); const label = str(l.label);
+  if (id === undefined || label === undefined) return undefined;
+  const out: AslQuotaLimit = { id, label };
+  const status = str(l.status); if (status !== undefined) out.status = status;
+  const windowId = str(l.windowId); if (windowId !== undefined) out.windowId = windowId;
+  const windowLabel = str(l.windowLabel); if (windowLabel !== undefined) out.windowLabel = windowLabel;
+  const usagePct = num(l.usagePct); if (usagePct !== undefined) out.usagePct = usagePct;
+  const durationMs = num(l.durationMs); if (durationMs !== undefined) out.durationMs = durationMs;
+  const resetMs = num(l.resetMs); if (resetMs !== undefined) out.resetMs = resetMs;
+  const usd = num(l.usd); if (usd !== undefined) out.usd = usd;
+  const tokens = num(l.tokens); if (tokens !== undefined) out.tokens = tokens;
+  return out;
+}
+
+function quotaGroup(v: unknown): AslQuotaGroup | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const g = v as Record<string, unknown>;
+  const provider = str(g.provider); const handle = str(g.handle); const name = str(g.name);
+  const fetchedAt = num(g.fetchedAt); const availability = str(g.availability);
+  if (provider === undefined || handle === undefined || name === undefined ||
+      fetchedAt === undefined || availability === undefined) return undefined;
+  if (!Array.isArray(g.limits)) return undefined;
+  const limits = g.limits.map(quotaLimit).filter((l): l is AslQuotaLimit => l !== undefined);
+  return { provider, handle, name, fetchedAt, availability, limits };
+}
+
+function quota(v: unknown): AslQuota | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const q = v as Record<string, unknown>;
+  if (typeof q.revision !== "number" || !Number.isFinite(q.revision)) return undefined;
+  if (q.state !== "ok" && q.state !== "unavailable" && q.state !== "incompatible") return undefined;
+  if (!Array.isArray(q.groups)) return undefined;
+  const groups = q.groups.map(quotaGroup).filter((g): g is AslQuotaGroup => g !== undefined);
+  return { revision: q.revision, state: q.state, groups };
+}
+
 export function parseSnapshot(raw: string): AslSnapshot | null {
   let kv: unknown;
   try {
@@ -240,7 +323,12 @@ export function parseSnapshot(raw: string): AslSnapshot | null {
   const seq = num((s as Record<string, unknown>).seq);
   const updatedMs = num((s as Record<string, unknown>).updatedMs);
   if (seq === undefined || updatedMs === undefined) return null;
+  const rawQuota = (s as Record<string, unknown>).quota;
+  // quota present but malformed/unknown revision -> null (no legacy fallback).
+  if (rawQuota !== undefined && quota(rawQuota) === undefined) return null;
   const snap: AslSnapshot = { seq, updatedMs };
+  const q = quota(rawQuota);
+  if (q) snap.quota = q;
   const m = money((s as Record<string, unknown>).money);
   if (m) snap.money = m;
   const zai = provider((s as Record<string, unknown>).zai);

@@ -209,6 +209,20 @@ test("provider with no windows → its rows omitted (no placeholder row)", () =>
   assert.equal(lines2.length, 3);
 });
 
+
+test("mirror: status only, stopped host and unknown revision", () => {
+  resetRotationState();
+  const groups = [{provider:"new",handle:"a".repeat(64),name:"new",availability:"fresh",fetchedAt:NOW,
+    limits:[{id:"one",label:"daily",status:"limited"}]}];
+  const at = (revision:number, age:number) => renderRows(parseSnapshot(JSON.stringify({
+    "asl/snapshot":{...snap,quota:{revision,state:"ok",groups}}
+  }))!, {theme,now:NOW+age}).join("\n");
+  assert.match(at(2,360000), /limited/);
+  assert.doesNotMatch(at(2,360000), /zai|GO/);
+  assert.doesNotMatch(at(2,360001), /limited/);
+  assert.doesNotMatch(at(2,0).split("\n").find(line => line.includes("limited"))!, /NaN|0%|\$/);
+  assert.doesNotMatch(at(3,0), /limited|zai|GO/);
+});
 test("rotation: provider block advances one group per render, ≥5 s apart (zai → GO → codex)", () => {
   const withCodex = { ...snap, codex: { fetchedMs: NOW, windows: [{ label: "5hrs", usagePct: 25, elapsedPct: 60, paceOverSec: -6300, resetMs: NOW + 7_200_000 }] } };
   resetRotationState();
@@ -750,4 +764,62 @@ test("stencil degrades when errored and disappears when rotStencil is off", () =
   resetRotationState();
   const lines = renderRows(errInput, { theme, now: NOW + 10_000, rotate: off });
   assert.equal(lines.some((l) => l.includes("stencil")), false);
+});
+
+const mkQuotaSnap = (quota: unknown, extra: Record<string, unknown> = {}) =>
+  parseSnapshot(JSON.stringify({ "asl/snapshot": { ...snap, ...extra, quota } }))!;
+const quotaGroups = [
+  { provider: "xai-oauth", handle: "h1", name: "xai", availability: "fresh", fetchedAt: NOW, limits: [
+    { id: "xai-oauth:credits:1w", label: "credits", status: "ok", usagePct: 42, durationMs: 604_800_000, resetMs: NOW + 3_600_000, usd: 1.25, tokens: 100_000 },
+    { id: "xai-oauth:product:grokbuild:1w", label: "build", status: "ok", usagePct: 10, durationMs: 604_800_000, resetMs: NOW + 3_600_000 },
+    { id: "xai-oauth:product:grokchat:1w", label: "chat", status: "limited", usagePct: 20, durationMs: 604_800_000, resetMs: NOW + 3_600_000 },
+  ]},
+  { provider: "zai", handle: "hz", name: "zai", availability: "fresh", fetchedAt: NOW, limits: [
+    { id: "zai:credits:5h", label: "5hrs", status: "ok", usagePct: 16, durationMs: 18_000_000, resetMs: NOW + 13_320_000 },
+  ]},
+];
+
+test("mirror: xai three rows, spend only on credits, rotation timing 4999/5000/30000", () => {
+  resetRotationState();
+  const snapQ = mkQuotaSnap({ revision: 2, state: "ok", groups: quotaGroups });
+  const at = (t: number) => renderRows(snapQ, { theme, now: t }).join("\n");
+  const first = at(NOW);
+  assert.match(first, /credits 42%/); assert.match(first, /\$1\.25/); assert.match(first, /100\.0K/);
+  assert.match(first, /build 10%/); assert.doesNotMatch(first.split("\n").find((l) => l.includes("build"))!, /\$/);
+  assert.match(first, /chat 20%/);
+  assert.doesNotMatch(at(NOW + 4999), /zai/);
+  assert.match(at(NOW + 5000), /5hrs 16%/);
+  assert.doesNotMatch(at(NOW + 5000), /credits/);
+  // unchanged snapshot tick at 30s advances again, not locked
+  assert.match(at(NOW + 30_000), /credits 42%/);
+});
+
+test("mirror: reset-only limit shows countdown/local time, no fabricated usage/pace/spend; expired hidden", () => {
+  resetRotationState();
+  const snapQ = mkQuotaSnap({ revision: 2, state: "ok", groups: [{ provider: "new", handle: "a".repeat(64), name: "new", availability: "fresh", fetchedAt: NOW,
+    limits: [{ id: "r", label: "daily", status: "ok", resetMs: NOW + 3_600_000 }, { id: "old", label: "old", status: "ok", resetMs: NOW - 1 }] }] });
+  const out = renderRows(snapQ, { theme, now: NOW }).join("\n");
+  const daily = out.split("\n").find((l) => l.includes("daily"))!;
+  assert.match(daily, /1h 0m/); assert.doesNotMatch(daily, /NaN|0%|\$|under|over/);
+  assert.doesNotMatch(out, /\bold\b/);
+});
+
+test("mirror: stale/ambiguous degraded, persisted off and explicit re-enable via rotateSubs", () => {
+  const g = [{ provider: "xai-oauth", handle: "h", name: "xai", availability: "ambiguous", fetchedAt: NOW, limits: [] }];
+  resetRotationState();
+  const out = renderRows(mkQuotaSnap({ revision: 2, state: "ok", groups: g }), { theme, now: NOW }).join("\n");
+  assert.match(out, /ambiguous/);
+  // persisted off: rotateSubs beats legacy rot* (legacy absent) -> hidden; re-enable flips.
+  const snapQ = mkQuotaSnap({ revision: 2, state: "ok", groups: quotaGroups });
+  resetRotationState();
+  assert.doesNotMatch(renderRows(snapQ, { theme, now: NOW, rotate: parseRotateConfig(JSON.stringify({ rotateSubs: { "xai-oauth": false } })) }).join("\n"), /credits/);
+  resetRotationState();
+  assert.match(renderRows(snapQ, { theme, now: NOW, rotate: parseRotateConfig(JSON.stringify({ rotZai: false, rotateSubs: { zai: true } })) }).join("\n"), /credits|5hrs/);
+});
+
+test("mirror: zero candidates renders prayer/money only, no legacy fallback on malformed quota", () => {
+  resetRotationState();
+  const out = renderRows(mkQuotaSnap({ revision: 2, state: "ok", groups: [] }), { theme, now: NOW }).join("\n");
+  assert.match(out, /Fajr/); assert.match(out, /\$68\.36/); assert.doesNotMatch(out, /zai|GO/);
+  assert.equal(parseSnapshot(JSON.stringify({ "asl/snapshot": { ...snap, quota: { revision: 2, state: "bogus", groups: [] } } })), null);
 });

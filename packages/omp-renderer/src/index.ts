@@ -96,8 +96,9 @@ export default function agentStatusline(pi: SlApi): void {
     // factory calls, so /theme switches re-dress on the next tick). Session
     // renames re-roll the hue at the next tick — no rename event.
     const accent: AccentFn | null = resolveAccent(true, ctx?.sessionManager?.getSessionName?.(), theme.sessionAccentInputs ?? deriveAccentInputs(theme));
-    const driftVisible = Date.now() - driftAnchor < DRIFT_VISIBLE_MS;
-    return renderRows(snap, { theme, now: Date.now(), rotate: reader.rotate(), stamp, accent, repo: currentRepoName(ctx, process.cwd()), driftVisible });
+    const now = Date.now();
+    const driftVisible = now - driftAnchor < DRIFT_VISIBLE_MS;
+    return renderRows(snap, { theme, now, rotate: reader.rotate(), stamp, accent, repo: currentRepoName(ctx, process.cwd()), driftVisible });
   }
 
   function renderWidget(): void {
