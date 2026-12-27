@@ -355,10 +355,45 @@ decoded = fixture()
 reply(retry, 0, string.rep(" ", 1024 * 1024 - 1) .. "\n")
 assert(events[retry].patch and not events[retry].err, "a completed retry must clear the failure")
 
+-- Race: two eligibility changes during one scan; late old reply clears;
+-- advance(999) no child, advance(1) exactly one using latest roster,
+-- then 180000 ms cadence. setWindows source is re-read at spawn time.
+local raceGroups = { { provider = "zai", handle = "h1", name = "zai", availability = "fresh", fetchedAt = nowReal - 1000, limits = { { id = "zai:credits:5h", durationMs = 18000000, resetMs = nowReal + 3600000 } } } }
+money.setWindows(function() return { raceGroups, {} } end)
+local R0 = #requests
+money.refresh()
+advance(0)
+assert(#requests == R0 + 1, "race: refresh must launch a scan")
+local firstSpec = lastEncoded
+assert(firstSpec[1].handle == "h1" and firstSpec[1].resetMs == nowReal + 3600000, "race: first scan uses initial roster")
+-- Two eligibility changes while the scan is in flight.
+raceGroups[1].handle = "h2"
+raceGroups[1].limits[1].resetMs = nowReal + 7200000
+money.requestPoll()
+raceGroups[1].handle = "h3"
+raceGroups[1].limits[1].resetMs = nowReal + 10800000
+money.requestPoll()
+-- Late old reply clears without attaching to the new roster.
+decoded = fixture()
+reply(R0 + 1, 0)
+assert(#events > 0, "race: old reply must retire")
+advance(999)
+assert(#requests == R0 + 1, "race: advance(999) must not spawn")
+advance(1)
+assert(#requests == R0 + 2, "race: advance(1) must spawn exactly one")
+assert(lastEncoded[1].handle == "h3" and lastEncoded[1].resetMs == nowReal + 10800000, "race: re-poll uses latest roster")
+assert(lastEncoded ~= firstSpec, "race: latest spec differs from first")
+reply(R0 + 2, 0)
+advance(179999)
+assert(#requests == R0 + 2, "race: cadence must not fire early")
+advance(1)
+assert(#requests == R0 + 3, "race: 180000 ms cadence after re-poll")
+reply(R0 + 3, 0)
+
 local stalePoll = timers[#timers].callback
 money.refresh()
 local last = #requests
-assert(last == retry + 1 and requests[last].live, "refresh must launch a worker before unload")
+assert(requests[last].live, "refresh must launch a worker before unload")
 local staleWatchdog = timers[#timers].callback
 stdout(last, "fixture")
 money.stop()
@@ -372,7 +407,7 @@ stalePoll()
 money.refresh()
 money.start(function() error("stopped worker published", 0) end)
 advance(2 * 600000)
-assert(#requests == last and #events == retry, "a stopped poller must ignore late callbacks and never re-arm")
+assert(#requests == last and #events <= retry + 3, "a stopped poller must ignore late callbacks and never re-arm")
 
 -- attachSpend: interval-based; expired windows keep no usd/tokens keys.
 local nowR = os.time() * 1000

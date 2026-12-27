@@ -24,7 +24,6 @@ type AslWindow = { label: string, usagePct: number, elapsedPct: number, paceOver
 local segPrayer: any? = nil
 local segMoneyRest: { any } = tern.json.array({})
 local segQuotaSlots: { any } = tern.json.array({})
-local widgetQuotaRows: { any } = tern.json.array({})
 local widgetMoneyRest: { any } = tern.json.array({})
 local widgetPrayerRow: any? = nil
 local widgetQuotaBar: any? = nil -- { value, text }
@@ -56,11 +55,6 @@ local EXPAND = "plugin.agent-statusline.expand"
 
 local function epochMs(): number
 	return os.time() * 1000
-end
-
--- Window length for a stored quota window (shared helper in lib/windows).
-local function windowLen(w: AslWindow): number
-	return windows.lenFor(w)
 end
 
 local function fmtMoney(usd: number): string
@@ -180,26 +174,6 @@ local function repoWindowFor(money: any, pane: any): any?
 	return global
 end
 
-local function quotaFrameRows(frame: any, now: number): { any }
-	local rows: { any } = tern.json.array({})
-	local seen: { [string]: boolean } = {}
-	for _, turn in ipairs(frame.turns or {}) do
-		if type(turn) == "table" and type(turn.rows) == "table" and not seen[turn.handle] then
-			seen[turn.handle] = true
-			for _, row in ipairs(turn.rows) do
-				rows[#rows + 1] = {
-					label = shortLabel(turn.provider) .. " " .. (row.label or ""),
-					text = (if type(row.usage) == "number" then math.floor(row.usage + 0.5) .. "%" else "")
-						.. (if type(row.cost) == "table" then " · $" .. format.formatMoney(row.cost.usd) .. (if type(row.cost.tokens) == "number" then " " .. format.fmtTokens(row.cost.tokens) else "") else "")
-						.. (if type(row.reset) == "string" then " (" .. row.reset .. ")" else ""),
-					tone = if type(row.heat) == "string" then row.heat else "muted",
-				}
-			end
-		end
-	end
-	return rows
-end
-
 local function quotaFrameSlots(frame: any): { any }
 	local slots: { any } = tern.json.array({})
 	for _, slot in ipairs(frame.slots or {}) do
@@ -259,10 +233,8 @@ local function rebuild()
 	local cfg: any = bridge.readConfig()
 	local currentFrame: any = quotaView.frame(snapshot.quota, cfg, now)
 	segQuotaSlots = quotaFrameSlots(currentFrame)
-	widgetQuotaRows = quotaFrameRows(currentFrame, now)
 	-- Build one widget group per enabled turn (rotation advances by handle).
 	widgetGroups = tern.json.array({})
-	local _prevHandle: any = nil
 	for _, turn in ipairs(currentFrame.turns or {}) do
 			local rows: { any } = tern.json.array({})
 			for _, row in ipairs(turn.rows or {}) do
@@ -273,7 +245,6 @@ local function rebuild()
 			widgetGroups[#widgetGroups + 1] = { rows = rows, bar = bar, handle = turn.handle }
 	end
 	widgetQuotaBar = if #widgetGroups > 0 then widgetGroups[(rotIdx % #widgetGroups) + 1].bar else nil
-	_ = _prevHandle
 end
 
 -- Pure chrome digests shared by Tern's renderers and Debug. They read only

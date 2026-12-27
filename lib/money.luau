@@ -1,7 +1,6 @@
 --!strict
 -- Run the ledger scan outside the host VM; only a completed aggregate crosses back.
 local M = {}
-local windows = require("./windows")
 local intervals = require("./money_intervals")
 
 local POLL_MS = 180000
@@ -32,21 +31,6 @@ local function validBucket(v: any): boolean
 	end
 	for key in v do
 		if key ~= "usd" and key ~= "tokens" then
-			return false
-		end
-	end
-	return true
-end
-
--- byWindow buckets additionally carry interval identity: a numeric, positive
--- resetMs marking the scanned interval's end. Totals buckets never carry it,
--- so validBucket's strict key set is deliberately not reused here.
-local function validWindowBucket(v: any): boolean
-	if type(v) ~= "table" or not finite(v.usd) or not finite(v.tokens) or not finite(v.resetMs) or v.resetMs <= 0 then
-		return false
-	end
-	for key in v do
-		if key ~= "usd" and key ~= "tokens" and key ~= "resetMs" then
 			return false
 		end
 	end
