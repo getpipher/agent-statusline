@@ -29,6 +29,8 @@ assert(merged.rotateSubs.zai == false and merged.rotateSubs.stencil == true and 
 assert(merged.rotateSubs["opencode-go"] == true and merged.rotateSubs["openai-codex"] == true)
 assert(src.rotateSubs.zai == nil and src.rotateSubs.stencil == nil)
 assert(v.merge({ rotOpen = false }, {}).rotateSubs["opencode-go"] == false)
+assert(v.merge({}, {}).rotateSubs["xai-oauth"] == true)
+assert(v.merge({}, { ["xai-oauth"] = false }).rotateSubs["xai-oauth"] == false)
 
 -- Age gate is symmetric: future fetches are not live; stale is panel-only.
 local future = { revision = 2, state = "ok", groups = {{ provider = "zai", handle = "h", name = "zai",

@@ -8,7 +8,6 @@ local windows = require("./windows")
 local M = {}
 
 local MAX_AGE_MS = 360000
-local LEGACY = { zai = "rotZai", ["opencode-go"] = "rotOpen", ["openai-codex"] = "rotCodex", stencil = "rotStencil" }
 local ORDER = { zai = 1, ["opencode-go"] = 2, ["openai-codex"] = 3, stencil = 4, ["xai-oauth"] = 5 }
 
 local function deepCopy(v: any): any
@@ -127,12 +126,13 @@ end
 function M.merge(config: any, answers: any): any
 	local out = deepCopy(config) or {}
 	out.rotateSubs = deepCopy(out.rotateSubs) or {}
-	-- Materialize legacy preferences for every known provider before answers,
-	-- so a stored off survives and defaults are explicit in the new map.
-	for provider, legacyKey in pairs(LEGACY) do
+	-- Materialize Task 3 `enabled` semantics for every known raw provider
+	-- before answers, so a stored off survives and defaults are explicit.
+	-- `enabled` checks the raw map first, then legacy keys; xai-oauth has
+	-- no legacy key and defaults to true.
+	for provider in pairs(ORDER) do
 		if out.rotateSubs[provider] == nil then
-			local v = out[legacyKey]
-			out.rotateSubs[provider] = if v == false or v == "off" then false else true
+			out.rotateSubs[provider] = groups.enabled(out, provider)
 		end
 	end
 	if type(answers) == "table" then
