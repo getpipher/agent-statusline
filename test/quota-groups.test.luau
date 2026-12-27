@@ -109,4 +109,36 @@ assert(#p2.quota.groups == 2)
 for _, g in ipairs(p2.quota.groups) do
   if g.handle == "h1" then assert(#g.limits == 1 and g.availability == "fresh") else assert(g.availability == "ambiguous" and #g.limits == 0) end
 end
+-- stale complete report counts as presence (no miss streak, no retirement)
+local s1 = step(nil,{r},true)
+local staleMiss1 = step(s1,{},true)
+assert(#staleMiss1.quota.groups == 1)
+local staleBack = Q.reconcile(staleMiss1,{state="ok",complete=true,reports={r}},t) -- same fetchedAt, identical
+assert(#staleBack.quota.groups == 1 and staleBack.quota.groups[1].availability == "fresh")
+local older = Q.reconcile(staleBack,{state="ok",complete=true,reports={{provider="xai-oauth",handle=r.handle,fetchedAt=t-1,limits={l}}}},t)
+assert(#older.quota.groups == 1) -- stale copy is presence, not a miss
+-- equal-time conflict counts as presence (quarantine, not miss/retirement)
+local cf = Q.reconcile(s1,{state="ok",complete=true,reports={{provider="xai-oauth",handle=r.handle,fetchedAt=t,limits={{id="xai-oauth:credits:1w",label="Weekly",status="ok",usagePct=99,durationMs=20000,resetMs=t+10000}}}}},t)
+assert(#cf.quota.groups == 1 and cf.quota.groups[1].availability == "ambiguous" and #cf.quota.groups[1].limits == 0)
+local cf2 = Q.reconcile(cf,{state="ok",complete=true,reports={{provider="xai-oauth",handle=r.handle,fetchedAt=t-1,limits={l}}}},t)
+assert(#cf2.quota.groups == 1) -- still present after stale copy
+-- partial equal-time conflict quarantines; quarantined never replaced by partial
+local pp1 = Q.reconcile(nil,{state="ok",complete=true,reports={{provider="zai",handle="h",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}}}},t)
+local pp2 = Q.reconcile(pp1,{state="ok",complete=false,reports={{provider="zai",handle="h",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",usagePct=77,resetMs=t+500}}}}},t)
+assert(pp2.quota.groups[1].availability == "ambiguous" and #pp2.quota.groups[1].limits == 0)
+local pp3 = Q.reconcile(pp2,{state="ok",complete=false,reports={{provider="zai",handle="h",fetchedAt=t+1,limits={{id="zai:credits:5h",label="D",status="ok",usagePct=77,resetMs=t+500}}}}},t+1)
+assert(pp3.quota.groups[1].availability == "ambiguous" and #pp3.quota.groups[1].limits == 0)
+-- partial: retired tombstoned handle not republished at/below cutoff
+local rt = Q.reconcile(nil,{state="ok",complete=true,reports={{provider="zai",handle="dead",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}}}},t)
+rt = Q.reconcile(rt,{state="ok",complete=true,reports={}},t)
+rt = Q.reconcile(rt,{state="ok",complete=true,reports={}},t)
+assert(#rt.quota.groups == 0)
+local rt2 = Q.reconcile(rt,{state="ok",complete=false,reports={{provider="zai",handle="dead",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}}}},t)
+assert(#rt2.quota.groups == 0)
+-- overlap only when distinct handles share a limit id
+local dup = Q.reconcile(nil,{state="ok",complete=true,reports={
+  {provider="zai",handle="h1",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}},
+  {provider="zai",handle="h1",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}},
+}},t)
+assert(dup.unsafeThrough["zai"] == nil)
 print("quota-groups: ok")

@@ -75,6 +75,18 @@ end
 
 local function providerRank(p: string): number return ORDER[p] or 100 end
 
+-- Normalize through view filtering so expired/unbounded limits do not create
+-- phantom equal-time conflicts.
+local function normViewed(provider: string, limits: any, nowMs: number): string
+	local arr = {}
+	for _, l in ipairs(limits or {}) do
+		local v = M.view(l, nowMs)
+		if v then table.insert(arr, table.concat({ v.id or "", v.status or "", tostring(v.usagePct), tostring(v.durationMs), tostring(v.resetMs) }, "\1")) end
+	end
+	table.sort(arr)
+	return table.concat(arr, "\2")
+end
+
 function M.reconcile(previous: any, envelope: any, nowMs: number): any
 	local function deepCopyTbl(v: any): any
 		if type(v) ~= "table" then return v end
@@ -125,26 +137,38 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 
 	if envelope.state == "ok" and envelope.complete == false then
 		local matched: {[string]: boolean} = {}
+		local function sortedViews(provider: string, limits: any): any
+			local nl = {}
+			for _, l in ipairs(limits or {}) do local v = M.view(l, nowMs) if v then nl[#nl + 1] = v end end
+			table.sort(nl, function(a, b) local ra, rb = limitRank(provider, a.id), limitRank(provider, b.id) if ra ~= rb then return ra < rb end return a.id < b.id end)
+			return nl
+		end
 		for _, rep in ipairs(envelope.reports or {}) do
 			local key = rep.provider .. "\0" .. rep.handle
 			local g = byKey[key]
 			if g ~= nil then
 				matched[key] = true
-				if rep.fetchedAt >= g.fetchedAt then
-					local nl = {}
-					for _, l in ipairs(rep.limits or {}) do
-						local v = M.view(l, nowMs); if v then nl[#nl + 1] = v end
-					end
-					table.sort(nl, function(a, b) local ra, rb = limitRank(rep.provider, a.id), limitRank(rep.provider, b.id) if ra ~= rb then return ra < rb end return a.id < b.id end)
-					g.limits = nl; g.fetchedAt = rep.fetchedAt
-					g.availability = st._quarantined[key] and "ambiguous" or ageAvail(rep.fetchedAt)
+				st._misses[key] = nil
+				if st._quarantined[key] then
+					g.availability = "ambiguous"
+				elseif rep.fetchedAt > g.fetchedAt then
+					g.limits = sortedViews(rep.provider, rep.limits); g.fetchedAt = rep.fetchedAt
+					g.availability = ageAvail(rep.fetchedAt)
+				elseif rep.fetchedAt == g.fetchedAt and normViewed(rep.provider, rep.limits, nowMs) ~= normViewed(rep.provider, g.limits, nowMs) then
+					st._quarantined[key] = true
+					g.availability = "ambiguous"; g.limits = {}
+					markUnsafe(rep.provider)
 				end
+			elseif st._retired[key] and rep.fetchedAt <= (st.unsafeThrough[rep.provider] or 0) then
+				matched[key] = true -- tombstoned: do not republish
 			else
-				local nl = {}
-				for _, l in ipairs(rep.limits or {}) do local v = M.view(l, nowMs) if v then nl[#nl + 1] = v end end
-				table.sort(nl, function(a, b) local ra, rb = limitRank(rep.provider, a.id), limitRank(rep.provider, b.id) if ra ~= rb then return ra < rb end return a.id < b.id end)
-				local ng = { provider = rep.provider, handle = rep.handle, fetchedAt = rep.fetchedAt, limits = nl, availability = ageAvail(rep.fetchedAt) }
-				groups[#groups + 1] = ng; byKey[key] = ng
+				if not st._seen[rep.provider] then st._seen[rep.provider] = {} end
+				if not st._seen[rep.provider][rep.handle] then st._seen[rep.provider][rep.handle] = true end
+				if #(rep.limits or {}) > 0 then
+					local ng = { provider = rep.provider, handle = rep.handle, fetchedAt = rep.fetchedAt, limits = sortedViews(rep.provider, rep.limits), availability = ageAvail(rep.fetchedAt) }
+					groups[#groups + 1] = ng; byKey[key] = ng
+				end
+				matched[key] = true
 			end
 		end
 		if #groups == 0 then
@@ -183,13 +207,16 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 		else
 			if existing ~= nil then
 				if rep.fetchedAt < existing.fetchedAt then
-					-- stale copy: ignore
+					st._misses[key] = nil
+					present[key] = true
 				elseif rep.fetchedAt == existing.fetchedAt then
-					if normLimits(rep.limits) ~= normLimits(existing.limits) then
+					if normViewed(rep.provider, rep.limits, nowMs) ~= normViewed(rep.provider, existing.limits, nowMs) then
 						st._quarantined[key] = true
 						existing.availability = "ambiguous"
 						existing.limits = {}
 						markUnsafe(rep.provider)
+						st._misses[key] = nil
+						present[key] = true
 					else
 						st._misses[key] = nil
 						existing.availability = ageAvail(existing.fetchedAt)
@@ -263,13 +290,13 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 	end
 
 	-- Overlapping scopes: same provider, distinct handles sharing a limit id.
-	local byProvIds: {[string]: {[string]: boolean}} = {}
+	local byProvIds: {[string]: {[string]: string}} = {}
 	for _, rep in ipairs(envelope.reports or {}) do
 		byProvIds[rep.provider] = byProvIds[rep.provider] or {}
 		for _, l in ipairs(rep.limits or {}) do
-			local seen = byProvIds[rep.provider][l.id]
-			if seen then markUnsafe(rep.provider) end
-			byProvIds[rep.provider][l.id] = true
+			local first = byProvIds[rep.provider][l.id]
+			if first ~= nil and first ~= rep.handle then markUnsafe(rep.provider) end
+			if first == nil then byProvIds[rep.provider][l.id] = rep.handle end
 		end
 	end
 
