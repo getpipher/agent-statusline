@@ -195,6 +195,8 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 					st._quarantined[key] = true
 					g.availability = "ambiguous"; g.limits = {}
 					markUnsafe(rep.provider)
+				else
+					if st._quarantined[key] or st._ambiguous[key] then g.availability = "ambiguous" else g.availability = ageAvail(g.fetchedAt) end
 				end
 			elseif st._retired[key] and rep.fetchedAt <= (st.unsafeThrough[rep.provider] or 0) then
 				matched[key] = true -- tombstoned: do not republish
@@ -254,6 +256,7 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 			if existing ~= nil then
 				if rep.fetchedAt < existing.fetchedAt then
 					st._misses[key] = nil
+					if st._quarantined[key] or st._ambiguous[key] then existing.availability = "ambiguous" else existing.availability = ageAvail(existing.fetchedAt) end
 					present[key] = true
 				elseif rep.fetchedAt == existing.fetchedAt then
 					if st._ambiguous[key] then
