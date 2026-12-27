@@ -59,19 +59,6 @@ local function assertNoSecretTouch(label)
   assert(files[DATA .. "/keys.json"] == beforeKeys, label .. ": keys.json changed")
   assert(files["/home/test/.pi/agent/auth.json"] == beforeAuth, label .. ": auth.json changed")
 end
-local function assertClean(label)
-  for _, p in ipairs(opened) do
-    assert(not p:find("keys", 1, true) and not p:find("auth", 1, true), label .. ": credential opened " .. p)
-  end
-  for _, p in ipairs(written) do
-    assert(not p:find("keys", 1, true) and not p:find("auth", 1, true), label .. ": credential written " .. p)
-  end
-  assert(files[DATA .. "/keys.json"] == beforeKeys, label .. ": keys.json changed")
-  assert(files["/home/test/.pi/agent/auth.json"] == beforeAuth, label .. ": auth.json changed")
-  for _, t in ipairs(toasts) do assert(not t:find(SECRET, 1, true), label .. ": secret in toast") end
-end
--- Startup: readConfig. Config: storeConfig. Debug: readConfig again.
--- Refresh: requestRefresh. Handler-level runs are in test/secret-isolation.sh.
 local function reset() opened, written, kvSet, kvGet = {}, {}, {}, {} end
 reset(); local _ = bridge.readConfig(); assertNoSecretTouch("startup")
 reset(); local okStore = bridge.storeConfig({ city = "Jakarta" }); assertNoSecretTouch("config")

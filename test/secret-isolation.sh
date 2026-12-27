@@ -12,6 +12,7 @@ harness = r'''
 local SECRET = "sk-SECRET-MATERIAL-0123456789abcdef"
 local DATA = "/tmp/asl-secret-data"
 local opened, written, kvLog = {}, {}, {}
+local lastEncoded = nil
 local files = {
   [DATA .. "/keys.json"] = '{"zai":"' .. SECRET .. '"}',
   ["/home/test/.pi/agent/auth.json"] = '{"zai":{"key":"' .. SECRET .. '"}}',
@@ -31,12 +32,15 @@ local function mockCx()
 end
 local ternMock = {
   plugin = { data = DATA, dir = "/fixture" },
-  kv = { get = function(k) kvLog[#kvLog + 1] = "get:" .. k; return nil end, set = function(k, v) kvLog[#kvLog + 1] = "set:" .. k; return true end },
+  kv = { get = function(k) kvLog[#kvLog + 1] = "get:" .. k
+    if k == "asl/snapshot" then return { seq = 7, updatedMs = 1000, quota = { revision = 2, state = "ok", groups = {} }, deen = nil, money = nil, errors = {}, config = {} } end
+    return nil end, set = function(k, v) kvLog[#kvLog + 1] = "set:" .. k; return true end },
   fs = {
     read = function(p, ...) opened[#opened + 1] = p; return files[p] end,
     write = function(p, ...) written[#written + 1] = p; files[p] = (...); return true end,
   },
-  json = { array = function(t) return t or {} end, decode = function() return {} end, encode = function() return "{}" end, null = {} },
+  json = { array = function(t) return t or {} end, decode = function() return {} end, null = {},
+  encode = function(v, _pretty) lastEncoded = v; return '{"encoded":true}' end },
   timer = function(ms, fn) return { cancel = function() end } end,
   chrome = { refresh = function() end, status = function() end, widget = function() end },
   command = function(def) commands[def.id] = def end,
@@ -50,7 +54,7 @@ for k, v in pairs(getfenv(1)) do env[k] = v end
 env.tern = ternMock
 env.pcall = pcall; env.type = type; env.pairs = pairs; env.ipairs = ipairs
 env.assert = assert; env.tostring = tostring; env.tonumber = tonumber
-env.math = math; env.string = string; env.table = table; env.print = print
+env.math = math; env.string = string; env.table = table; env.print = print; env.os = os
 -- Shim require: map ./lib/x to the real require from the main chunk env.
 local realRequire = require
 env.require = function(path)
@@ -85,7 +89,17 @@ assert(#toasts > 0, "config handler must toast after storing")
 opened, written, kvLog = {}, {}, {}
 local debugCx = mockCx()
 commands.debug.run(debugCx); clean("debug")
-assert(debugCx.copied == nil or not tostring(debugCx.copied):find(SECRET, 1, true), "debug payload contains secret")
+assert(debugCx.copied ~= nil, "debug handler must copy a payload")
+assert(lastEncoded ~= nil and type(lastEncoded) == "table", "debug encode input must be captured")
+assert(lastEncoded.snapshot ~= nil, "debug payload must include the synthetic snapshot (safeSnap path exercised)")
+local function containsSecret(v, seen)
+  if type(v) == "string" then return v:find(SECRET, 1, true) ~= nil end
+  if type(v) ~= "table" then return false end
+  seen = seen or {}; if seen[v] then return false end; seen[v] = true
+  for _, child in pairs(v) do if containsSecret(child, seen) then return true end end
+  return false
+end
+assert(not containsSecret(lastEncoded), "debug payload contains secret")
 opened, written, kvLog = {}, {}, {}
 commands.refresh.run(mockCx()); clean("refresh")
 print("secret-isolation handlers: ok")
