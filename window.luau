@@ -249,7 +249,11 @@ local function rebuild()
 	end
 	local selected = quotaView.selectTurn(currentFrame.turns, currentTurnHandle, advanceWidget)
 	advanceWidget = false
-	if selected ~= nil then
+	if selected == nil then
+		widgetQuotaBar = nil
+		widgetGroups = tern.json.array({})
+		currentTurnHandle = nil
+	elseif selected ~= nil then
 		currentTurnHandle = selected.handle
 		widgetQuotaBar = if type(selected.bar) == "table" then { value = selected.bar.usagePct / 100, text = (selected.name or selected.provider) .. " " .. math.floor(selected.bar.usagePct + 0.5) .. "%" } else nil
 		for _, g in ipairs(widgetGroups) do

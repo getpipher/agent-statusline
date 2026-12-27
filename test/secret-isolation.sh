@@ -3,6 +3,7 @@
 # with a custom env carrying a tern mock, then run Config/Debug/Refresh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+trap 'rm -f test/.secret-harness.luau' EXIT
 python3 - <<'PY'
 import pathlib
 src = pathlib.Path("window.luau").read_text()
@@ -10,7 +11,7 @@ assert "]]" not in src, "source contains long-bracket terminator"
 harness = r'''
 local SECRET = "sk-SECRET-MATERIAL-0123456789abcdef"
 local DATA = "/tmp/asl-secret-data"
-local opened, written = {}, {}
+local opened, written, kvLog = {}, {}, {}
 local files = {
   [DATA .. "/keys.json"] = '{"zai":"' .. SECRET .. '"}',
   ["/home/test/.pi/agent/auth.json"] = '{"zai":{"key":"' .. SECRET .. '"}}',
@@ -18,10 +19,11 @@ local files = {
 }
 local beforeKeys, beforeAuth = files[DATA .. "/keys.json"], files["/home/test/.pi/agent/auth.json"]
 local commands, toasts = {}, {}
+local promptValues = { "city", "Jakarta" }
 local function mockCx()
   local cx = {}
   function cx:toast(k, m) toasts[#toasts + 1] = k .. ":" .. tostring(m) end
-  function cx:prompt() return { next = function(_, fn) fn(nil, nil, mockCx()) return nil end } end
+  function cx:prompt() return { next = function(_, fn) local v = promptValues[1]; promptValues = { unpack(promptValues, 2) }; fn(v, nil, mockCx()) return nil end } end
   function cx:copy(p) cx.copied = p end
   cx.agents = { list = function() return {} end }
   cx.session = { focused = function() return nil end, panes = function() return {} end }
@@ -29,7 +31,7 @@ local function mockCx()
 end
 local ternMock = {
   plugin = { data = DATA, dir = "/fixture" },
-  kv = { get = function() return nil end, set = function() return true end },
+  kv = { get = function(k) kvLog[#kvLog + 1] = "get:" .. k; return nil end, set = function(k, v) kvLog[#kvLog + 1] = "set:" .. k; return true end },
   fs = {
     read = function(p, ...) opened[#opened + 1] = p; return files[p] end,
     write = function(p, ...) written[#written + 1] = p; files[p] = (...); return true end,
@@ -65,6 +67,7 @@ setfenv(chunk, env)
 chunk()
 assert(commands.config and commands.debug and commands.refresh, "handlers missing")
 local function clean(label)
+  for _, k in ipairs(kvLog) do assert(not k:find("asl/keys", 1, true), label .. ": asl/keys accessed: " .. k) end
   for _, p in ipairs(opened) do
     assert(not p:find("keys", 1, true) and not p:find("auth", 1, true), label .. ": opened " .. p)
   end
@@ -75,14 +78,18 @@ local function clean(label)
   assert(files["/home/test/.pi/agent/auth.json"] == beforeAuth, label .. ": auth.json changed")
   for _, t in ipairs(toasts) do assert(not t:find(SECRET, 1, true), label .. ": secret in toast") end
 end
-opened, written = {}, {}
+opened, written, kvLog = {}, {}, {}
+promptValues = { "city", "Jakarta" }
 commands.config.run(mockCx()); clean("config")
-opened, written = {}, {}
-commands.debug.run(mockCx()); clean("debug")
-opened, written = {}, {}
+assert(#toasts > 0, "config handler must toast after storing")
+opened, written, kvLog = {}, {}, {}
+local debugCx = mockCx()
+commands.debug.run(debugCx); clean("debug")
+assert(debugCx.copied == nil or not tostring(debugCx.copied):find(SECRET, 1, true), "debug payload contains secret")
+opened, written, kvLog = {}, {}, {}
 commands.refresh.run(mockCx()); clean("refresh")
 print("secret-isolation handlers: ok")
 '''
 pathlib.Path("test/.secret-harness.luau").write_text("local WINDOW_SOURCE = [[" + src + "]]\n" + harness)
 PY
-luau test/.secret-harness.luau; rm -f test/.secret-harness.luau
+luau test/.secret-harness.luau

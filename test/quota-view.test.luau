@@ -98,6 +98,10 @@ assert(v.selectTurn(turns, "c", true).handle == "a")
 assert(v.selectTurn(turns, "gone", true).handle == "a")
 assert(v.selectTurn(turns, nil, false) == turns[1])
 assert(v.selectTurn({}, "a", false) == nil)
+-- Zero turns: selection is nil (window clears widgetQuotaBar on nil).
+assert(v.selectTurn({}, nil, true) == nil)
+local fmt = require("../lib/format")
+assert(fmt.formatSpan(0) == "0m")
 assert(#v.frame({ revision = 2, state = "ok", groups = {} }, {}, 1000).choices == 0)
 assert(#v.frame(nil, {}, 1000).turns == 0)
 

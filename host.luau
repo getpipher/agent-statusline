@@ -311,7 +311,7 @@ local function panelQuota(snap: any, now: number): any?
 			if type(g) == "table" and type(g.fetchedAt) == "number" and (newest == nil or g.fetchedAt > newest) then newest = g.fetchedAt end
 		end
 		if newest ~= nil then
-			ageText = "source: omp quota reports · " .. format.formatSpan(now - newest) .. " old"
+			ageText = "source: omp quota reports · " .. format.formatSpan(math.max(0, now - newest)) .. " old"
 		else
 			ageText = "source: omp quota reports (" .. tostring(snap.quota.state) .. ") · local reread only"
 		end

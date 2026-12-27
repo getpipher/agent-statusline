@@ -4,7 +4,7 @@
 -- after startup, Config, Debug and Refresh.
 local SECRET = "sk-SECRET-MATERIAL-0123456789abcdef"
 local DATA = "/tmp/asl-secret-data"
-local opened, written, kv = {}, {}, {}
+local opened, written, kvSet, kvGet = {}, {}, {}, {}
 local files = {
   [DATA .. "/keys.json"] = '{"zai":"' .. SECRET .. '"}',
   ["/home/test/.pi/agent/auth.json"] = '{"zai":{"key":"' .. SECRET .. '"}}',
@@ -12,7 +12,7 @@ local files = {
 }
 local beforeKeys, beforeAuth = files[DATA .. "/keys.json"], files["/home/test/.pi/agent/auth.json"]
 
-local commands, toasts, prompts = {}, {}, {}
+local commands, toasts = {}, {}
 local function mockCx()
   local cx: any = {}
   function cx:toast(kind, msg) toasts[#toasts + 1] = kind .. ":" .. tostring(msg) end
@@ -26,12 +26,14 @@ local bridge = require("../lib/bridge")
 local env = getfenv(bridge.readConfig)
 env.tern = {
   plugin = { data = DATA, dir = "/fixture" },
-  kv = { get = function(k) kv[#kv + 1] = "get:" .. k; return nil end, set = function(k, v) kv[#kv + 1] = "set:" .. k; return true end },
+  kv = { get = function(k) kvGet[#kvGet + 1] = k; return {} end, set = function(k, v) kvSet[#kvSet + 1] = k; return true end },
   fs = {
     read = function(path, ...) opened[#opened + 1] = path; return files[path] end,
     write = function(path, ...) written[#written + 1] = path; files[path] = (...); return true end,
   },
-  json = { array = function(t) return t or {} end, decode = function() return {} end, encode = function() return "{}" end, null = {} },
+  json = { array = function(t) return t or {} end,
+    decode = function(raw) return { city = "Jakarta" } end,
+    encode = function(v) return '{"city":"Jakarta"}' end, null = {} },
   ui = { span = function() return {} end, text = function() return {} end, col = function() return {} end, card = function() return {} end, table = function() return {} end, kv = function() return {} end, meter_cell = function() return {} end },
   timer = function() return { cancel = function() end } end,
   chrome = { refresh = function() end, status = function() end, widget = function() end },
@@ -53,6 +55,7 @@ local function assertNoSecretTouch(label)
   end
   for _, k in ipairs(kvSet) do assert(k ~= "asl/keys", label .. ": asl/keys written") end
   for _, k in ipairs(kvGet) do assert(k ~= "asl/keys", label .. ": asl/keys read") end
+  if label == "config" or label == "refresh" then assert(#kvSet > 0, label .. ": kv set must be recorded") end
   assert(files[DATA .. "/keys.json"] == beforeKeys, label .. ": keys.json changed")
   assert(files["/home/test/.pi/agent/auth.json"] == beforeAuth, label .. ": auth.json changed")
 end
@@ -71,7 +74,9 @@ end
 -- Refresh: requestRefresh. Handler-level runs are in test/secret-isolation.sh.
 local function reset() opened, written, kvSet, kvGet = {}, {}, {}, {} end
 reset(); local _ = bridge.readConfig(); assertNoSecretTouch("startup")
-reset(); local _o = bridge.storeConfig({ city = "Jakarta" }); assertNoSecretTouch("config")
+reset(); local okStore = bridge.storeConfig({ city = "Jakarta" }); assertNoSecretTouch("config")
+assert(okStore, "storeConfig must succeed through the store path")
+assert(written[#written] == DATA .. "/config.json", "storeConfig must write config.json, got " .. tostring(written[#written]))
 reset(); local _ = bridge.readConfig(); assertNoSecretTouch("debug")
 reset(); local _r = bridge.requestRefresh(); assertNoSecretTouch("refresh")
 print("secret-isolation: ok")
