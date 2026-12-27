@@ -142,10 +142,23 @@ test('runSchedule fires every tick at or after its monotonic deadline', async ()
   const t0 = performance.now();
   const now = () => performance.now() - t0;
   const seen = [];
-  const taken = await runSchedule({
-    intervalMs: 50, count: 50, now,
-    sample: (i, mono) => { seen.push([i, mono]); return mono; },
+  const { samples, aborted } = await runSchedule({
+    intervalMs: 50, count: 50, now, wallNow: now,
+    sample: (i, mono) => { seen.push([i, mono]); return { wall: mono, mono, inventory: { state: 'ok', complete: true, reports: [] } }; },
   });
-  assert.equal(taken.length, 50);
+  assert.equal(aborted, false);
+  assert.equal(samples.length, 50);
   for (const [i, mono] of seen) assert.ok(mono >= i * 50, `tick ${i} fired early at ${mono}`);
+});
+
+test('runSchedule aborts immediately on a late tick', async () => {
+  let t = 0;
+  const now = () => (t += 2000); // each read jumps 2s: tick 1 misses its 50ms deadline
+  const { samples, aborted, failure } = await runSchedule({
+    intervalMs: 50, count: 50, now, wallNow: () => t,
+    sample: (i, mono) => ({ wall: mono, mono, inventory: { state: 'ok', complete: true, reports: [] } }),
+  });
+  assert.equal(aborted, true);
+  assert.equal(failure.reason, 'late-tick');
+  assert.ok(samples.length < 50);
 });

@@ -119,14 +119,35 @@ export function evaluate(roster, samples) {
   return true;
 }
 
+function coverageOf(roster) {
+  const out = {};
+  for (const e of roster) {
+    (out[e.provider] ??= []).push({ slot: e.slot, ids: e.ids });
+  }
+  return out;
+}
+
+// Metrics over the matched newest-per-handle representatives only: strictly
+// older copies and non-roster reports are ignored, so maxAge/maxGap reflect
+// the accepted newest fetchedAt per slot.
 function metrics(samples) {
   let maxAge = 0, maxGap = 0;
   const seen = new Map();
-  for (const s of samples) for (const r of s.inventory.reports) {
-    maxAge = Math.max(maxAge, s.wall - r.fetchedAt);
-    const k = `${r.provider}\0${r.handle}`;
-    if (seen.has(k)) maxGap = Math.max(maxGap, Math.max(0, r.fetchedAt - seen.get(k)));
-    seen.set(k, r.fetchedAt);
+  for (const s of samples) {
+    const reports = s.inventory?.reports;
+    if (!Array.isArray(reports)) continue;
+    const byHandle = new Map();
+    for (const r of reports) {
+      if (!r || typeof r.handle !== 'string' || !Number.isSafeInteger(r.fetchedAt)) continue;
+      const k = `${r.provider}\0${r.handle}`;
+      const prev = byHandle.get(k);
+      if (!prev || r.fetchedAt > prev.fetchedAt) byHandle.set(k, r);
+    }
+    for (const [k, r] of byHandle) {
+      maxAge = Math.max(maxAge, s.wall - r.fetchedAt);
+      if (seen.has(k)) maxGap = Math.max(maxGap, Math.max(0, r.fetchedAt - seen.get(k)));
+      seen.set(k, r.fetchedAt);
+    }
   }
   return { samples: samples.length, maxAgeMs: maxAge, maxGapMs: maxGap };
 }
@@ -143,16 +164,27 @@ function waitUntil(deadline, now) {
 }
 
 // Deadline-aligned sampler: tick i fires at origin + i*intervalMs, never early.
-// `now` is a monotonic ms clock (injectable); `sample(i, monoMs)` records.
-export async function runSchedule({ intervalMs, count, now, sample }) {
+// Aborts immediately (no backfill) if a tick is >maxLateMs late, early, or
+// the wall clock diverges from the monotonic schedule by >maxLateMs.
+export async function runSchedule({ intervalMs, count, now, wallNow, sample, maxLateMs = MAX_LATE_MS }) {
   const taken = [];
   const origin = now();
-  taken.push(sample(0, now()));
-  for (let i = 1; i < count; i++) {
-    await waitUntil(origin + i * intervalMs, now);
-    taken.push(sample(i, now()));
+  const originWall = wallNow();
+  const check = (i, mono, wall) => {
+    const expected = origin + i * intervalMs;
+    if (mono < expected || mono - expected > maxLateMs) return { index: i, reason: mono < expected ? 'early-tick' : 'late-tick' };
+    if (Math.abs((wall - originWall) - (mono - origin)) > maxLateMs) return { index: i, reason: 'clock-divergence' };
+    return null;
+  };
+  for (let i = 0; i < count; i++) {
+    if (i > 0) await waitUntil(origin + i * intervalMs, now);
+    const takenAt = now();
+    const s = sample(i, takenAt, wallNow());
+    const bad = check(i, takenAt, s.wall);
+    if (bad) return { samples: taken, aborted: true, failure: bad };
+    taken.push(s);
   }
-  return taken;
+  return { samples: taken, aborted: false };
 }
 
 function firstFailure(samples) {
@@ -181,15 +213,16 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
   const key = randomBytes(32); // one key, in memory only, whole run
   const startMono = process.hrtime.bigint();
   const monoMs = () => Number(process.hrtime.bigint() - startMono) / 1e6;
-  const samples = await runSchedule({
-    intervalMs: INTERVAL_MS, count: 121, now: monoMs,
-    sample: () => {
-      const now = Date.now();
-      return { wall: now, mono: Math.round(monoMs()), inventory: readReports(dbPath, key, now) };
-    },
+  const { samples, aborted, failure } = await runSchedule({
+    intervalMs: INTERVAL_MS, count: 121, now: monoMs, wallNow: Date.now,
+    sample: (i, mono, wall) => ({ wall, mono: Math.round(mono), inventory: readReports(dbPath, key, wall) }),
   });
+  if (aborted) {
+    process.stdout.write(`${JSON.stringify({ ok: false, coverage: coverageOf(roster), ...metrics(samples), failure })}\n`);
+    process.exit(1);
+  }
   const ok = evaluate(roster, samples);
-  const out = { ok, coverage: Object.fromEntries(roster.map(e => [e.provider, e.ids])), ...metrics(samples) };
+  const out = { ok, coverage: coverageOf(roster), ...metrics(samples) };
   if (!ok) out.failure = firstFailure(samples);
   process.stdout.write(`${JSON.stringify(out)}\n`);
   process.exit(ok ? 0 : 1);
