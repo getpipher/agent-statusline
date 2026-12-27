@@ -14,14 +14,7 @@ const isoStamp = /^(\d{4})-(\d\d)-(\d\d)(?:[Tt ](\d\d):(\d\d)(?::(\d\d))?(?:\.(\
 const PROVIDER_KEYS = { stencil: 'stencil', zai: 'zai', codex: 'codex', 'openai-codex': 'codex', 'opencode-go': 'opencode' };
 
 function parseWindowsSpec() {
-  const raw = process.env.ASL_WINDOWS;
-  if (raw === undefined) return null;
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
+  return process.env.ASL_WINDOWS; // raw Interval[] JSON; undefined = no spec
 }
 
 class ScanError extends Error {}
@@ -175,75 +168,20 @@ function summarize(db, asOfMs, windowsSpec) {
     if (bytes > MAX_STDOUT_BYTES) throw new ScanError('money result too large');
     chunks.push(row);
   }
-  // byWindow: SQL aggregation per (provider, label) over the exact interval
-  // [resetMs - lenMs, resetMs). Only providers/labels with >= 1 attributed
-  // entry are emitted; absent entirely when windowsSpec has no usable window.
-  const windows = [];
-  if (windowsSpec) {
-    for (const [providerKey, labels] of Object.entries(windowsSpec)) {
-      if (labels === null || typeof labels !== 'object' || Array.isArray(labels)) continue;
-      const rawProviders = Object.keys(PROVIDER_KEYS).filter((raw) => PROVIDER_KEYS[raw] === providerKey);
-      if (rawProviders.length === 0) continue;
-      for (const [label, window] of Object.entries(labels)) {
-        if (window === null || typeof window !== 'object'
-          || !Number.isFinite(window.resetMs) || !Number.isFinite(window.lenMs)
-          // The host filters len > 0 and resetMs > 0 in windowsEnv; the scanner is the last gate.
-          || window.resetMs <= 0 || window.lenMs <= 0) continue;
-        windows.push({ providerKey, label, rawProviders, startMs: window.resetMs - window.lenMs, resetMs: window.resetMs });
-      }
-    }
-  }
-  if (windows.length === 0) {
-    // A spec that parsed but yielded no usable window still reports byWindow:
-    // {} (usable input, zero matches); only an unparseable/wrong-shape spec
-    // is treated as absent and omits byWindow entirely.
-    if (windowsSpec) {
-      // Undo the pre-seeded tail so the replacement byWindow tail is
-      // cap-checked like every other segment (cf. 5918e97).
-      bytes -= tail.length;
-      const segment = '},"byWindow":{}}\n';
-      if (bytes + Buffer.byteLength(segment) > MAX_STDOUT_BYTES) throw new ScanError('money result too large');
-      chunks.push(segment);
-    } else {
-      chunks.push(tail);
-    }
+  // byWindow: raw-interval aggregation from ASL_WINDOWS (Interval[]).
+  if (windowsSpec === undefined) {
+    chunks.push(tail);
     return chunks.join('');
   }
-  const attributed = [];
-  for (const window of windows) {
-    const aggregate = windowAggregate(db, window);
-    if (aggregate) attributed.push({ ...window, aggregate });
+  const spend = intervalSpend(db, windowsSpec);
+  if (spend === undefined) {
+    chunks.push(tail);
+    return chunks.join('');
   }
-  // Undo the pre-seed; byWindow segments are counted as pushed.
   bytes -= tail.length;
-  const push = (segment) => {
-    const size = Buffer.byteLength(segment);
-    if (bytes + size > MAX_STDOUT_BYTES) throw new ScanError('money result too large');
-    bytes += size;
-    chunks.push(segment);
-  };
-  if (attributed.length === 0) {
-    // A usable spec was supplied but nothing matched: emit an empty byWindow.
-    push('},"byWindow":{}}\n');
-    return chunks.join('');
-  }
-  push('},"byWindow":{');
-  let currentKey;
-  let needLabelComma = false;
-  for (const { providerKey, label, resetMs, aggregate } of attributed) {
-    if (providerKey !== currentKey) {
-      if (currentKey !== undefined) push('},');
-      push(JSON.stringify(providerKey) + ':{');
-      currentKey = providerKey;
-      needLabelComma = false;
-    }
-    if (needLabelComma) push(',');
-    // resetMs is the scanned interval end: the host uses it to refuse
-    // attaching a stale bucket to a rolled-forward window of the same label.
-    push(JSON.stringify(label) + ':' + JSON.stringify({ usd: aggregate.usd, tokens: aggregate.tokens, resetMs }));
-    needLabelComma = true;
-  }
-  push('}}}\n');
+  const segment = '},"byWindow":' + JSON.stringify(spend) + '}\n';
+  if (bytes + Buffer.byteLength(segment) > MAX_STDOUT_BYTES) throw new ScanError('money result too large');
+  chunks.push(segment);
   return chunks.join('');
 }
 
@@ -257,8 +195,7 @@ function windowAggregate(db, { rawProviders, startMs, resetMs }) {
   return row.n > 0 ? checkedBucket(row.usd, row.tokens) : null;
 }
 
-// Raw-interval aggregation, staged separately from the running CLI (Task 8
-// wires it in). Parses an ASL_WINDOWS Interval[] and aggregates entries by
+// Raw-interval aggregation over ASL_WINDOWS Interval[]. Parses an ASL_WINDOWS Interval[] and aggregates entries by
 // actual provider strings — no allowlist, no remapping.
 export function intervalSpend(db, raw) {
   let spec;

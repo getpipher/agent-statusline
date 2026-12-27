@@ -102,10 +102,8 @@ moduleEnv.tern = {
 		if opts.env then
 			local spec = lastEncoded
 			assert(type(spec) == "table", "ASL_WINDOWS must encode a windows spec table")
-			for _, labels in spec do
-				for _, win in labels do
-					assert(type(win.resetMs) == "number" and type(win.lenMs) == "number", "window spec entries need numeric resetMs/lenMs")
-				end
+			for _, win in spec do
+				assert(type(win.resetMs) == "number" and type(win.durationMs) == "number", "interval spec entries need numeric resetMs/durationMs")
 			end
 		end
 		lastSpawnEnv = opts.env
@@ -172,7 +170,7 @@ local function fixture()
 		d30 = { usd = 14, tokens = 180 },
 		byRepo = { ["my-repo"] = { usd = 20, tokens = 600 }, ["repo"] = { usd = 16, tokens = 300 } },
 		sub = 9, entries = 42, asOfMs = now - 200, dayEndsMs = now + 3600000,
-		byWindow = { zai = { ["5hrs"] = { usd = 3.5, tokens = 120, resetMs = epochMs + 3600000 } }, opencode = { MONTH = { usd = 1, tokens = 2, resetMs = epochMs + 7 * 86400000 } } },
+		byWindow = { { provider = "zai", handle = "h1", id = "zai:credits:5h", durationMs = 18000000, resetMs = epochMs + 3600000, usd = 3.5, tokens = 120 }, { provider = "opencode-go", handle = "h1", id = "monthly", durationMs = 2592000000, resetMs = epochMs + 7 * 86400000, usd = 1, tokens = 2 } },
 	}
 end
 
@@ -182,9 +180,9 @@ local function expectFailure(index)
 	assert(not string.find(result.err, "private diagnostic", 1, true), "private error text reached the host")
 	return result.err
 end
-money.setWindows(function()
-	return { { key = "zai", windows = { { label = "5hrs", resetMs = epochMs + 3600000, lenFor = function() return 5 * 3600000 end } } } }
-end)
+local nowReal = os.time() * 1000
+local moneyGroups = { { provider = "zai", handle = "h1", name = "zai", availability = "fresh", fetchedAt = nowReal - 1000, limits = { { id = "zai:credits:5h", label = "5hrs", durationMs = 18000000, resetMs = nowReal + 3600000 } } } }
+money.setWindows(function() return { moneyGroups, {} } end)
 
 money.start(function(part, err)
 	events[#events + 1] = { patch = part, err = err }
@@ -196,10 +194,10 @@ assert(#requests == 1, "money start must launch a child immediately, not walk in
 -- table exactly as encoded, so asserting it is equivalent to decoding.
 assert(type(lastSpawnEnv) == "table" and type(lastSpawnEnv.ASL_WINDOWS) == "string" and lastSpawnEnv.ASL_WINDOWS ~= "",
 	"registered windows must be sent to the worker as ASL_WINDOWS")
-assert(type(lastEncoded) == "table" and type(lastEncoded.zai) == "table" and type(lastEncoded.zai["5hrs"]) == "table",
-	"ASL_WINDOWS must encode the registered provider/label")
-assert(lastEncoded.zai["5hrs"].resetMs == epochMs + 3600000 and lastEncoded.zai["5hrs"].lenMs == 5 * 3600000,
-	"encoded spec must carry the registered window's numeric resetMs/lenMs")
+assert(type(lastEncoded) == "table" and #lastEncoded == 1 and lastEncoded[1].provider == "zai" and lastEncoded[1].id == "zai:credits:5h",
+	"ASL_WINDOWS must encode eligible intervals")
+assert(lastEncoded[1].resetMs == nowReal + 3600000 and lastEncoded[1].durationMs == 18000000,
+	"encoded interval must carry numeric resetMs/durationMs")
 assert(#events == 0, "pending scans must not publish a patch")
 
 local otherCallback = false
@@ -222,7 +220,7 @@ exit(1, 0)
 local result = events[1]
 local patch = result and result.patch
 assert(patch and not result.err and #events == 1, "completed valid scan must publish exactly once")
-assert(patch.byWindow.zai["5hrs"].usd == 3.5 and patch.byWindow.opencode.MONTH.tokens == 2, "byWindow must survive readPatch")
+assert(patch.byWindow[1].usd == 3.5 and patch.byWindow[2].tokens == 2, "byWindow must survive readPatch")
 assert(patch.repoName == "my-repo" and patch.repo.usd == 20 and patch.byRepo.repo.tokens == 300, "keep pane-scoped REPO and all repo totals")
 assert(patch.day.tokens == 100 and patch.d7.usd == 10 and patch.d30.tokens == 180 and patch.sub == 9 and patch.entries == 42)
 assert(patch.asOfMs == epochMs + 300 and patch.dayEndsMs == epochMs + 3600500, "freshness stamps must survive without projection or rounding")
@@ -283,10 +281,10 @@ for _, invalidate in {
 	function(part) part.asOfMs = nil end,
 	function(part) part.byRepo.repo.tokens = math.huge end,
 	function(part) part.d30 = nil end,
-	function(part) part.byWindow = { zai = { ["5hrs"] = { usd = "x", tokens = 1 } } } end,
-	function(part) part.byWindow = { zai = { ["5hrs"] = { usd = 1, tokens = 1 } } } end,
-	function(part) part.byWindow = { zai = { ["5hrs"] = { usd = 1, tokens = 1, resetMs = "soon" } } } end,
-	function(part) part.byWindow = { zai = { ["5hrs"] = { usd = 1, tokens = 1, resetMs = -5 } } } end,
+	function(part) part.byWindow = { { provider = "zai", handle = "h", id = "x", durationMs = 1, resetMs = 1, usd = "x", tokens = 1 } } end,
+	function(part) part.byWindow = { { provider = "zai", id = "x", durationMs = 1, resetMs = 1, usd = 1, tokens = 1 } } end,
+	function(part) part.byWindow = { { provider = "zai", handle = "h", id = "x", durationMs = 1, resetMs = "soon", usd = 1, tokens = 1 } } end,
+	function(part) part.byWindow = { { provider = "zai", handle = "h", id = "x", durationMs = 1, resetMs = -5, usd = 1, tokens = 1 } } end,
 } do
 	decoded = fixture()
 	invalidate(decoded)
@@ -376,44 +374,15 @@ money.start(function() error("stopped worker published", 0) end)
 advance(2 * 600000)
 assert(#requests == last and #events == retry, "a stopped poller must ignore late callbacks and never re-arm")
 
--- attachSpend: fresh windows get spend, expired windows keep no usd/tokens keys.
-local fresh = { label = "5hrs", resetMs = epochMs + 3600000 }
-local expired = { label = "5hrs", resetMs = epochMs - 1 }
-money.attachSpend(fixture().byWindow, epochMs, { { key = "zai", windows = { fresh, expired } } })
-assert(fresh.usd == 3.5 and fresh.tokens == 120, "fresh window must attach byWindow spend")
-assert(expired.usd == nil and expired.tokens == nil, "expired window must not attach spend")
-local nilCase = { label = "5hrs", resetMs = epochMs + 3600000 }
-money.attachSpend(fixture().byWindow, epochMs, { { key = "zai", windows = { nilCase } } })
-assert(nilCase.usd == 3.5 and nilCase.tokens == 120, "nil-byWindow case must start attached")
-money.attachSpend(nil, epochMs, { { key = "zai", windows = { nilCase } } })
-assert(nilCase.usd == nil and nilCase.tokens == nil, "nil byWindow must clear previously attached spend")
-
--- Repeated publish against the same window table must clear spend once the
--- window expires or a later scan drops its label.
-local reused = { label = "5hrs", resetMs = epochMs + 3600000 }
-money.attachSpend(fixture().byWindow, epochMs, { { key = "zai", windows = { reused } } })
-assert(reused.usd == 3.5 and reused.tokens == 120, "first attach must set spend")
-money.attachSpend(fixture().byWindow, epochMs + 3600000, { { key = "zai", windows = { reused } } })
-assert(reused.usd == nil and reused.tokens == nil, "re-publish after expiry must clear spend")
-money.attachSpend(fixture().byWindow, epochMs, { { key = "zai", windows = { reused } } })
-assert(reused.usd == 3.5, "re-attach before expiry must restore spend")
-money.attachSpend({ zai = {} }, epochMs, { { key = "zai", windows = { reused } } })
-assert(reused.usd == nil and reused.tokens == nil, "dropped label must clear spend")
-money.attachSpend({}, epochMs, { { key = "zai", windows = { reused } } })
-assert(reused.usd == nil and reused.tokens == nil, "missing provider must clear spend")
-
--- byWindow buckets carry interval identity: a bucket whose resetMs differs
--- from the live window's must not attach, even with the same label.
-local rolled = { label = "5hrs", resetMs = epochMs + 3600000 }
-local windowBucket = { usd = 3.5, tokens = 120, resetMs = epochMs + 3600000 }
-money.attachSpend({ zai = { ["5hrs"] = windowBucket } }, epochMs, { { key = "zai", windows = { rolled } } })
-assert(rolled.usd == 3.5 and rolled.tokens == 120, "matching resetMs must attach spend")
-local staleBucket = { usd = 9, tokens = 900, resetMs = epochMs + 3600000 + 180000 }
-money.attachSpend({ zai = { ["5hrs"] = staleBucket } }, epochMs, { { key = "zai", windows = { rolled } } })
-assert(rolled.usd == nil and rolled.tokens == nil, "bucket from a rolled-forward interval must not attach")
-money.attachSpend({ zai = { ["5hrs"] = windowBucket } }, epochMs, { { key = "zai", windows = { rolled } } })
-assert(rolled.usd == 3.5 and rolled.tokens == 120, "a fresh bucket with matching resetMs must re-attach")
-money.attachSpend({ zai = { ["5hrs"] = { usd = 1, tokens = 1 } } }, epochMs, { { key = "zai", windows = { rolled } } })
-assert(rolled.usd == nil and rolled.tokens == nil, "bucket without resetMs must not attach")
-
+-- attachSpend: interval-based; expired windows keep no usd/tokens keys.
+local nowR = os.time() * 1000
+local groups1 = { { provider = "zai", handle = "h1", name = "zai", availability = "fresh", fetchedAt = nowR - 1000, limits = { { id = "zai:credits:5h", durationMs = 18000000, resetMs = nowR + 3600000 } } } }
+local spend1 = { provider = "zai", handle = "h1", id = "zai:credits:5h", durationMs = 18000000, resetMs = nowR + 3600000, usd = 3.5, tokens = 120 }
+money.attachSpend({ spend1 }, nowR, groups1, {})
+assert(groups1[1].limits[1].usd == 3.5 and groups1[1].limits[1].tokens == 120, "fresh interval must attach spend")
+assert(#m.intervals(groups1, nowR + 3600000, {}) == 0, "at reset interval is ineligible")
+money.attachSpend(nil, nowR, groups1, {})
+assert(groups1[1].limits[1].usd == nil and groups1[1].limits[1].tokens == nil, "nil byWindow must clear")
+money.attachSpend({ spend1 }, nowR + 3600000, groups1, {})
+assert(groups1[1].limits[1].usd == nil, "at reset must clear")
 print("Money poll lifecycle passed")

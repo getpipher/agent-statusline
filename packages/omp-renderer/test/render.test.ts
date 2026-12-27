@@ -862,3 +862,38 @@ test("mirror: suppressed groups do not occupy rotation slots; degraded-empty sho
   resetRotationState();
   assert.match(renderRows(degradedEmpty, { theme, now: NOW }).join("\n"), /degraded/);
 });
+
+test("fixture migration: legacy rows, then revision-2 group only (baseline reader shows no quota)", async () => {
+  const raw = readFileSync(FIXTURE_PATH, "utf8");
+  const parsed = JSON.parse(raw);
+  const legacy = parseSnapshot(raw)!;
+  const legacyLines = renderRows(legacy, { theme, now: NOW, stamp: { omp: "19.8.14", asl: "0.1.0", tern: "1.0.4" } });
+  assert.deepEqual(legacyLines, EXPECTED_FULL);
+  const migrated = structuredClone(parsed);
+  delete migrated["asl/snapshot"].zai;
+  delete migrated["asl/snapshot"].opencode;
+  delete migrated["asl/snapshot"].errors;
+  migrated["asl/snapshot"].quota = { revision: 2, state: "ok", groups: [{ provider: "new", handle: "a".repeat(64), name: "new", availability: "fresh", fetchedAt: NOW, limits: [{ id: "one", label: "daily", status: "limited", usagePct: 42, durationMs: 86400000, resetMs: NOW + 3600000 }] }] };
+  const migratedJson = JSON.stringify(migrated);
+  const newSnap = parseSnapshot(migratedJson)!;
+  assert.equal(newSnap.seq, legacy.seq);
+  assert.equal(newSnap.updatedMs, legacy.updatedMs);
+  assert.deepEqual(newSnap.money, legacy.money);
+  assert.deepEqual(newSnap.deen, legacy.deen);
+  const newLines = renderRows(newSnap, { theme, now: NOW, stamp: { omp: "19.8.14", asl: "0.1.0", tern: "1.0.4" } });
+  assert.match(newLines.join("\n"), /limited/);
+  assert.doesNotMatch(newLines.join("\n"), /zai|GO/);
+  // Baseline (de53f00) reader/renderer: no quota rows, unrelated rows unchanged.
+  // Exported files are staged at /tmp/baseline-renderer by the Task 8 setup
+  // (git show de53f00:...); dynamic path keeps tsc from following them.
+  const baseDir = "/tmp/baseline-renderer";
+  const baseline = await import(baseDir + "/read.ts");
+  const baselineRender = await import(baseDir + "/render.ts");
+  const baseSnap = baseline.parseSnapshot(migratedJson)!;
+  const baseLines = baselineRender.renderRows(baseSnap, { theme, now: NOW, stamp: { omp: "19.8.14", asl: "0.1.0", tern: "1.0.4" } });
+  assert.doesNotMatch(baseLines.join("\n"), /limited|quota/);
+  assert.equal(baseLines[0], legacyLines[0]);
+  assert.equal(baseLines[1], legacyLines[1]);
+  assert.equal(baseLines[2], legacyLines[2]);
+  assert.equal(baseLines.at(-1), legacyLines.at(-1));
+});

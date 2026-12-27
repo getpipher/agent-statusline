@@ -357,6 +357,7 @@ update §1–§2 in the same change:
       `pnpm -C packages/omp-renderer test:run` green; confirm the pane
       `asl` stamp matches the renderer version actually installed
       (`~/.omp/plugins/node_modules`), not just the repo.
+- [ ] **Paired rollout (quota mirror):** install the matching npm version and restart all readers before `scripts/deploy-tern.sh "$ver"`; rollback reverses the order — prior Tern snapshot, then prior npm, restarting together.
 - [ ] **Tern snapshot deploy (post-release, after host install):** run
       `scripts/deploy-tern.sh <ver>` — cuts the frozen snapshot dir from the
       `v<ver>` tag (`git archive` → `agent-statusline-v<ver>`), verifies the
