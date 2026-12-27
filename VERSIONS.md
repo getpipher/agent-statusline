@@ -8,8 +8,8 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 
 | Surface | Version | Source of truth | How it ships |
 |---|---|---|---|
-| omp renderer (`asl` in omp pane) | **0.2.36** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
-| Tern plugin (`asl` in Tern panel) | **0.2.36** | `plugin.toml:4` + `host.luau:145` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
+| omp renderer (`asl` in omp pane) | **0.2.38** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
+| Tern plugin (`asl` in Tern panel) | **0.2.38** | `plugin.toml:4` + `host.luau:145` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
 | Repo root package | 0.1.0 (dead) | `package.json` (`"private"`) | Never published; ignore |
 
 
@@ -17,6 +17,8 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 **Status 2026-12-27: 0.2.36 RELEASED — first OIDC trusted-publishing publish (provenance-signed); `repository` field added to `packages/omp-renderer/package.json` (`5c13f89`, fixes E422 provenance validation on first tag attempt `52124008057`); lockstep bump only, no re-pin; pins stay omp 19.8.14 / Tern 1.0.5. Release run 52124249117 passed on the tagged commit (tag guard ✓, Publish ✓); npm 0.2.36 resolved with `dist.attestations` provenance present.**
 
 **Status 2026-12-27: 0.2.37 RELEASED — hide-`ok` quota status fix (PR #59, `d4af662`) rides this tag; lockstep bump only, no re-pin; pins stay omp 19.8.14 / Tern 1.0.5. Release run 52132960482 passed on the tagged commit (tag guard ✓, pins freshness ✓, Publish ✓); npm 0.2.37 resolved with `dist.attestations` provenance present.**
+
+**Status 2026-12-27: 0.2.38 RELEASED — hide-`degraded` fix (PR #60, merge `d3eff7a`) rides this tag; lockstep bump only, no re-pin; pins stay omp 19.8.14 / Tern 1.0.5. Release run 52135880036 passed on the tagged commit (tag guard ✓, pins freshness ✓, Publish ✓); npm 0.2.38 resolved with `dist.attestations` provenance present.**
 
 **Status 2026-12-27: re-pinned — Tern 1.0.4 → 1.0.5 (verdict COMPATIBLE, defs regen; omp unchanged 19.8.14; no release version change; see §3).**
 
