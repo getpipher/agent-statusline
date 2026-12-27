@@ -33,7 +33,7 @@ end
 local ternMock = {
   plugin = { data = DATA, dir = "/fixture" },
   kv = { get = function(k) kvLog[#kvLog + 1] = "get:" .. k
-    if k == "asl/snapshot" then return { seq = 7, updatedMs = 1000, quota = { revision = 2, state = "ok", groups = {} }, deen = nil, money = nil, errors = {}, config = {} } end
+    if k == "asl/snapshot" then return { seq = 7, updatedMs = 1000, quota = { revision = 2, state = "ok", groups = {} }, deen = nil, money = nil, errors = {}, config = {}, zai = { token = SECRET }, extra = SECRET } end
     return nil end, set = function(k, v) kvLog[#kvLog + 1] = "set:" .. k; return true end },
   fs = {
     read = function(p, ...) opened[#opened + 1] = p; return files[p] end,
@@ -92,6 +92,7 @@ commands.debug.run(debugCx); clean("debug")
 assert(debugCx.copied ~= nil, "debug handler must copy a payload")
 assert(lastEncoded ~= nil and type(lastEncoded) == "table", "debug encode input must be captured")
 assert(lastEncoded.snapshot ~= nil, "debug payload must include the synthetic snapshot (safeSnap path exercised)")
+assert(lastEncoded.snapshot.zai == nil and lastEncoded.snapshot.extra == nil, "debug payload must strip non-allowlisted snapshot fields")
 local function containsSecret(v, seen)
   if type(v) == "string" then return v:find(SECRET, 1, true) ~= nil end
   if type(v) ~= "table" then return false end
