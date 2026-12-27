@@ -792,6 +792,15 @@ test("mirror: xai three rows, spend only on credits, rotation timing 4999/5000/3
   assert.doesNotMatch(at(NOW + 5000), /credits/);
   // unchanged snapshot tick at 30s advances again, not locked
   assert.match(at(NOW + 30_000), /credits 42%/);
+  // repeated same-now renders preserve cursor (no advance)
+  resetRotationState();
+  assert.match(at(NOW), /credits 42%/);
+  assert.match(at(NOW), /credits 42%/);
+  assert.match(at(NOW), /credits 42%/);
+  // spend hidden when interval bound missing, even with usd present
+  const noInterval = mkQuotaSnap({ revision: 2, state: "ok", groups: [{ provider: "xai-oauth", handle: "h", name: "xai", availability: "fresh", fetchedAt: NOW, limits: [{ id: "c", label: "credits", status: "ok", usagePct: 42, usd: 1.25, tokens: 100_000 }] }] });
+  resetRotationState();
+  assert.doesNotMatch(renderRows(noInterval, { theme, now: NOW }).join("\n"), /\$1\.25/);
 });
 
 test("mirror: reset-only limit shows countdown/local time, no fabricated usage/pace/spend; expired hidden", () => {
@@ -808,7 +817,16 @@ test("mirror: stale/ambiguous degraded, persisted off and explicit re-enable via
   const g = [{ provider: "xai-oauth", handle: "h", name: "xai", availability: "ambiguous", fetchedAt: NOW, limits: [] }];
   resetRotationState();
   const out = renderRows(mkQuotaSnap({ revision: 2, state: "ok", groups: g }), { theme, now: NOW }).join("\n");
-  assert.match(out, /ambiguous/);
+  assert.doesNotMatch(out, /ambiguous|xai/);
+  // degraded is marked; future fetchedAt still renders as degraded, not dropped.
+  const degraded = mkQuotaSnap({ revision: 2, state: "ok", groups: [{ provider: "xai-oauth", handle: "h", name: "xai", availability: "degraded", fetchedAt: NOW + 60_000, limits: [{ id: "c", label: "credits", status: "ok", usagePct: 42, durationMs: 604_800_000, resetMs: NOW + 3_600_000 }] }] });
+  resetRotationState();
+  const dout = renderRows(degraded, { theme, now: NOW }).join("\n");
+  assert.match(dout, /credits 42%/); assert.match(dout, /degraded/);
+  // fresh group whose limits all expired renders nothing.
+  const expired = mkQuotaSnap({ revision: 2, state: "ok", groups: [{ provider: "new", handle: "a".repeat(64), name: "new", availability: "fresh", fetchedAt: NOW, limits: [{ id: "o", label: "old", status: "ok", resetMs: NOW - 1 }] }] });
+  resetRotationState();
+  assert.doesNotMatch(renderRows(expired, { theme, now: NOW }).join("\n"), /\bnew\b|old/);
   // persisted off: rotateSubs beats legacy rot* (legacy absent) -> hidden; re-enable flips.
   const snapQ = mkQuotaSnap({ revision: 2, state: "ok", groups: quotaGroups });
   resetRotationState();

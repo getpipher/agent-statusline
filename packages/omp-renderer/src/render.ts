@@ -363,7 +363,7 @@ function quotaEnabled(rot: RotateConfig, provider: string): boolean {
 }
 
 function quotaAgeOk(g: AslQuotaGroup, now: number): boolean {
-  if (g.fetchedAt <= 0 || g.fetchedAt > now) return false;
+  if (g.fetchedAt <= 0) return false;
   return now - g.fetchedAt <= 360_000;
 }
 
@@ -374,14 +374,16 @@ function limitVisible(l: AslQuotaLimit, now: number): boolean {
 function limitSeg(theme: SlTheme, l: AslQuotaLimit, now: number): string {
   const label = l.windowLabel ?? l.label;
   const hasUsage = l.usagePct !== undefined;
-  const hasElapsed = l.durationMs !== undefined && l.durationMs > 0 && l.resetMs !== undefined
+  const hasInterval = l.durationMs !== undefined && l.durationMs > 0 && l.resetMs !== undefined
     && l.resetMs - l.durationMs <= now && now < l.resetMs;
+  const hasElapsed = hasInterval;
   const parts: string[] = [];
+  let pace: { text: string; token: string } | null = null;
   if (hasUsage) {
     const usage = l.usagePct! > 100 ? "100%+" : `${Math.round(l.usagePct!)}%`;
     if (hasElapsed) {
       const elapsed = 100 * (now - (l.resetMs! - l.durationMs!)) / l.durationMs!;
-      const pace = paceFromOverSec(l.durationMs! * (l.usagePct! - elapsed) / 100_000);
+      pace = paceFromOverSec(l.durationMs! * (l.usagePct! - elapsed) / 100_000);
       parts.push(theme.fg(heat(l.usagePct!), `${label} ${usage}/${Math.round(elapsed)}%`));
     } else {
       parts.push(theme.fg(heat(l.usagePct!), `${label} ${usage}`));
@@ -389,25 +391,28 @@ function limitSeg(theme: SlTheme, l: AslQuotaLimit, now: number): string {
   } else {
     parts.push(theme.fg("dim", label));
   }
-  if (hasUsage && l.usd !== undefined) {
+  if (hasUsage && hasInterval && l.usd !== undefined) {
     parts.push(theme.fg("dim", " · "), theme.fg("success", `$${l.usd.toFixed(2)}`));
     if (l.tokens !== undefined) parts.push(theme.fg("dim", ` ${fmtTokens(l.tokens)}`));
   }
   if (l.status !== undefined) parts.push(theme.fg("dim", ` ${l.status}`));
   if (l.resetMs !== undefined) {
-    parts.push(theme.fg("dim", " ("), theme.fg("dim", formatReset(l.resetMs, now)), theme.fg("dim", ` · ${formatResetAbs(l.resetMs, now)}`), theme.fg("dim", ")"));
+    parts.push(theme.fg("dim", " ("));
+    if (pace) parts.push(theme.fg(pace.token, pace.text), theme.fg("dim", " · "));
+    parts.push(theme.fg("dim", formatReset(l.resetMs, now)), theme.fg("dim", ` · ${formatResetAbs(l.resetMs, now)}`), theme.fg("dim", ")"));
   }
   return parts.join("");
 }
 
 function quotaGroupLines(theme: SlTheme, g: AslQuotaGroup, now: number, accent: AccentFn | null): string[] {
+  if (g.availability === "ambiguous" || g.availability === "stale") return [];
   const glyph = accent ?? ((t: string) => theme.fg("dim", t));
   const label = groupLabel(g);
-  if (g.availability === "fresh" || g.availability === "degraded") {
-    const visible = g.limits.filter((l) => limitVisible(l, now));
-    if (visible.length > 0) return visible.map((l) => ` ${glyph("󰚯")} ${glyph(label)} ${limitSeg(theme, l, now)}`);
-  }
-  return [` ${glyph("󰚯")} ${glyph(label)} ${theme.fg("dim", g.availability)}`];
+  const visible = g.limits.filter((l) => limitVisible(l, now));
+  if (visible.length === 0) return [];
+  const rows = visible.map((l) => ` ${glyph("󰚯")} ${glyph(label)} ${limitSeg(theme, l, now)}`);
+  if (g.availability === "degraded") rows.push(` ${glyph("󰚯")} ${glyph(label)} ${theme.fg("dim", "degraded")}`);
+  return rows;
 }
 
 export function renderRows(snap: AslSnapshot, env: RenderEnv): string[] {
