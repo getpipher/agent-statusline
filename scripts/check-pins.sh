@@ -95,8 +95,8 @@ pins_ts="$REPO_DIR/packages/omp-renderer/src/pins.ts"
 omp_ts_pin=""
 tern_ts_pin=""
 if [ -f "$pins_ts" ]; then
-  omp_ts_pin=$(sed -n 's/.*OMP_PIN[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$pins_ts" | head -n 1)
-  tern_ts_pin=$(sed -n 's/.*TERN_PIN[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$pins_ts" | head -n 1)
+  omp_ts_pin=$(sed -n 's/^export const OMP_PIN[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$pins_ts" | head -n 1)
+  tern_ts_pin=$(sed -n 's/^export const TERN_PIN[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$pins_ts" | head -n 1)
 fi
 omp_md_pin=$(pin_value omp_pin)
 tern_md_pin=$(pin_value tern_pin)

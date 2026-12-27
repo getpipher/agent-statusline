@@ -31,7 +31,13 @@ cp -R "$TMP/repo" "$TMP/repo-drift"
 printf 'version = "0.2.9"\n' >"$TMP/repo-drift/plugin.toml"
 # Altered-copy tree for the pins-sync-mismatch scenario.
 cp -R "$TMP/repo" "$TMP/repo-pinsdrift"
+# Decoy-comment tree: decoy `// OMP_PIN`/`// TERN_PIN` lines above the real
+# anchored declarations (values differ from VERSIONS.md). Anchored
+# extraction must ignore them; unanchored first-match would pick the decoys
+# and report pins-sync MISMATCH.
 printf '// pins mirror VERSIONS.md\nexport const OMP_PIN = "19.8.0";\nexport const TERN_PIN = "0.9.60";\n' >"$TMP/repo-pinsdrift/packages/omp-renderer/src/pins.ts"
+cp -R "$TMP/repo" "$TMP/repo-decoy"
+printf '// OMP_PIN = "9.9.9";\n// TERN_PIN = "9.9.9";\n// pins mirror VERSIONS.md\nexport const OMP_PIN = "19.8.2";\nexport const TERN_PIN = "0.9.60";\n' >"$TMP/repo-decoy/packages/omp-renderer/src/pins.ts"
 
 # Tern snapshot fixtures for the tern_snapshot check (compares the .path
 # target's PLUGIN_VERSION against the renderer version). The OK fixture uses
@@ -129,6 +135,19 @@ run_case_flag no-probe-lockstep-mismatch 1 'lockstep:' --no-probe \
   VERSIONS_FILE="$TMP/VERSIONS.md" ASL_REPO_DIR="$TMP/repo-drift" \
   TERN_SNAPSHOT_PATH="$TMP/plugins/agent-statusline.path" \
   OMP_BIN="$TMP/bin/omp-ok" TERN_BIN="$TMP/bin/tern-ok"
+run_case_flag pins-decoy-comments-ignored 0 'pins-sync:' --no-probe \
+  VERSIONS_FILE="$TMP/VERSIONS.md" ASL_REPO_DIR="$TMP/repo-decoy" \
+  TERN_SNAPSHOT_PATH="$TMP/plugins/agent-statusline.path" \
+  OMP_BIN="$TMP/bin/omp-ok" TERN_BIN="$TMP/bin/tern-ok"
+# Negative control: the OLD unanchored extractor on the decoy fixture must
+# yield 9.9.9, proving the decoy is a real trap for unanchored extraction.
+old_extracted=$(sed -n 's/.*OMP_PIN[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/repo-decoy/packages/omp-renderer/src/pins.ts" | head -n 1)
+if [ "$old_extracted" = "9.9.9" ]; then
+  printf 'PASS decoy-negative-control (old unanchored extractor yields 9.9.9)\n'
+else
+  printf 'FAIL decoy-negative-control (old extractor yielded %s, wanted 9.9.9)\n' "${old_extracted:-none}"
+  failures=$((failures + 1))
+fi
 
 # tern_snapshot scenarios (filesystem-only; run under --no-probe).
 run_case_flag snapshot-ok 0 'tern_snapshot:.*OK' --no-probe \
