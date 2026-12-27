@@ -58,17 +58,22 @@ export function evaluate(roster, samples) {
     if (i > 0 && (s.wall <= samples[i - 1].wall || s.mono <= samples[i - 1].mono)) return false;
     const inv = s.inventory;
     if (!inv || typeof inv !== 'object' || Array.isArray(inv) || inv.state !== 'ok' || inv.complete !== true || !Array.isArray(inv.reports)) return false;
-    // Match newest complete copies only, bijectively, by exact limit-id set.
+    // Newest copy per entry first; strictly older copies are ignored.
+    // At the newest fetchedAt, exactly one exact-set match is required.
     const used = new Set();
     for (const entry of roster) {
       const want = new Set(entry.ids);
-      const matches = inv.reports.map((r, idx) => ({ r, idx })).filter(({ r }) => r?.provider === entry.provider);
-      const exact = matches.filter(({ r }) => Array.isArray(r.limits) && r.limits.length === want.size
+      const candidates = inv.reports.filter(r => r?.provider === entry.provider && Number.isSafeInteger(r.fetchedAt));
+      if (candidates.length === 0) return false;
+      const newest = Math.max(...candidates.map(r => r.fetchedAt));
+      const atNewest = candidates.filter(r => r.fetchedAt === newest);
+      const exact = atNewest.filter(r => Array.isArray(r.limits) && r.limits.length === want.size
+        && new Set(r.limits.map(l => l?.id)).size === r.limits.length
         && r.limits.every(l => l && typeof l.id === 'string' && want.has(l.id)));
       if (exact.length !== 1) return false;
-      const { r, idx } = exact[0];
-      if (used.has(idx)) return false;
-      used.add(idx);
+      const r = exact[0];
+      if (used.has(r)) return false;
+      used.add(r);
       if (typeof r.handle !== 'string' || r.handle === '' || !Number.isSafeInteger(r.fetchedAt)) return false;
       const key = `${entry.provider}\0${entry.slot}`;
       if (handles.has(key)) { if (handles.get(key) !== r.handle) return false; } else handles.set(key, r.handle);
@@ -81,7 +86,6 @@ export function evaluate(roster, samples) {
       }
       lastFetched.set(key, r.fetchedAt);
     }
-    if (used.size !== inv.reports.length) return false; // extra reports
   }
   if (samples[samples.length - 1].mono - startMono < MIN_SPAN_MS) return false;
   return true;

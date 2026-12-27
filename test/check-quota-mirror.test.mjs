@@ -97,6 +97,20 @@ test('rejects regressions, conflicts, future fetches, extra reports, bad rosters
   assert.equal(evaluate(FIVE, 'nope'), false);
 });
 
+test('older same-id-set copies are ignored; duplicate newest is ambiguous', () => {
+  const older = trace(FIVE, s => {
+    for (const r of [...s[60].inventory.reports]) {
+      s[60].inventory.reports.push({ provider: r.provider, handle: r.handle, fetchedAt: r.fetchedAt - 15000, limits: r.limits });
+    }
+  });
+  assert.equal(evaluate(FIVE, older), true);
+  const dupNewest = trace(FIVE, s => {
+    const r = s[60].inventory.reports[0];
+    s[60].inventory.reports.push({ provider: r.provider, handle: r.handle, fetchedAt: r.fetchedAt, limits: r.limits });
+  });
+  assert.equal(evaluate(FIVE, dupNewest), false);
+});
+
 test('CLI rejects a roster missing the known five before opening the DB', () => {
   const r = spawnSync(process.execPath, ['scripts/check-quota-mirror.mjs'], {
     input: JSON.stringify([{ provider: 'zai', slot: 1, ids: ['zai:5h'] }]), encoding: 'utf8', cwd: new URL('..', import.meta.url).pathname,
