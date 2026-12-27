@@ -141,4 +141,36 @@ local dup = Q.reconcile(nil,{state="ok",complete=true,reports={
   {provider="zai",handle="h1",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}},
 }},t)
 assert(dup.unsafeThrough["zai"] == nil)
+-- initial multi-account: no unsafe cutoff, byte-order ordinals despite reversed report order
+local multi = Q.reconcile(nil,{state="ok",complete=true,reports={
+  {provider="zai",handle="b",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}},
+  {provider="zai",handle="a",fetchedAt=t,limits={{id="zai:credits:1w",label="W",status="ok",resetMs=t+500}}},
+}},t)
+assert(multi.unsafeThrough["zai"] == nil and #multi.quota.groups == 2)
+assert(multi.quota.groups[1].handle == "a" and multi.quota.groups[1].name == "zai")
+assert(multi.quota.groups[2].handle == "b" and multi.quota.groups[2].name == "zai #2")
+-- quarantine -> retirement -> newer rejoin (complete): clears flags, advances cutoff once
+local q1 = Q.reconcile(nil,{state="ok",complete=true,reports={{provider="zai",handle="h",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}}}},t)
+local q2 = Q.reconcile(q1,{state="ok",complete=true,reports={{provider="zai",handle="h",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",usagePct=99,resetMs=t+500}}}}},t)
+assert(q2.quota.groups[1].availability == "ambiguous")
+q2 = Q.reconcile(q2,{state="ok",complete=true,reports={}},t)
+q2 = Q.reconcile(q2,{state="ok",complete=true,reports={}},t)
+assert(#q2.quota.groups == 0)
+local q3 = Q.reconcile(q2,{state="ok",complete=true,reports={{provider="zai",handle="h",fetchedAt=t+1,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}}}},t+1)
+assert(#q3.quota.groups == 1 and q3.quota.groups[1].availability == "fresh" and q3.unsafeThrough["zai"] == t+1 and not q3._retired["zai\0h"])
+-- quarantine -> retirement -> newer rejoin (partial): same
+local p1 = Q.reconcile(nil,{state="ok",complete=true,reports={{provider="zai",handle="h",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}}}},t)
+p1 = Q.reconcile(p1,{state="ok",complete=false,reports={{provider="zai",handle="h",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",usagePct=99,resetMs=t+500}}}}},t)
+assert(p1.quota.groups[1].availability == "ambiguous")
+p1 = Q.reconcile(p1,{state="ok",complete=true,reports={}},t)
+p1 = Q.reconcile(p1,{state="ok",complete=true,reports={}},t)
+assert(#p1.quota.groups == 0)
+local p3 = Q.reconcile(p1,{state="ok",complete=false,reports={{provider="zai",handle="h",fetchedAt=t+1,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}}}},t+1)
+assert(#p3.quota.groups == 1 and p3.quota.groups[1].availability == "fresh" and p3.unsafeThrough["zai"] == t+1)
+-- partial new handle: name assigned and groups sorted
+local pn = Q.reconcile(nil,{state="ok",complete=false,reports={
+  {provider="xai-oauth",handle="x",fetchedAt=t,limits={{id="xai-oauth:credits:1w",label="W",status="ok",resetMs=t+500}}},
+  {provider="zai",handle="z",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}},
+}},t)
+assert(pn.quota.groups[1].provider == "zai" and pn.quota.groups[1].name == "zai" and pn.quota.groups[2].provider == "xai-oauth")
 print("quota-groups: ok")

@@ -125,6 +125,39 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 	local function markUnsafe(provider: string)
 		st.unsafeThrough[provider] = math.max(st.unsafeThrough[provider] or 0, nowMs)
 	end
+	local function finalize(gs: any): any
+		-- Assign ordinals to unassigned handles in byte order; preserve existing.
+		local pending: {[string]: any} = {}
+		for _, g in ipairs(gs) do
+			local prov = st._ordinals[g.provider]
+			if prov == nil or prov[g.handle] == nil then
+				pending[g.provider] = pending[g.provider] or {}
+				pending[g.provider][#pending[g.provider] + 1] = g.handle
+			end
+		end
+		for provider, handles in pairs(pending) do
+			local prov = st._ordinals[provider] or {}
+			local maxOrd = 0
+			for _, o in pairs(prov) do if o > maxOrd then maxOrd = o end end
+			table.sort(handles)
+			for _, h in ipairs(handles) do maxOrd = maxOrd + 1; prov[h] = maxOrd end
+			st._ordinals[provider] = prov
+		end
+		for _, g in ipairs(gs) do
+			local ord = st._ordinals[g.provider][g.handle]
+			g.name = (ord > 1) and (g.provider .. " #" .. ord) or g.provider
+		end
+		table.sort(gs, function(a, b)
+			local ra, rb = providerRank(a.provider), providerRank(b.provider)
+			if ra ~= rb then return ra < rb end
+			if a.provider ~= b.provider then return a.provider < b.provider end
+			local oa = st._ordinals[a.provider][a.handle] or 0
+			local ob = st._ordinals[b.provider][b.handle] or 0
+			if oa ~= ob then return oa < ob end
+			return a.handle < b.handle
+		end)
+		return gs
+	end
 	local function availFor(g: any, fresh: boolean): string
 		if st._quarantined[g.provider .. "\0" .. g.handle] then return "ambiguous" end
 		if fresh then return ageAvail(g.fetchedAt) end
@@ -162,8 +195,14 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 			elseif st._retired[key] and rep.fetchedAt <= (st.unsafeThrough[rep.provider] or 0) then
 				matched[key] = true -- tombstoned: do not republish
 			else
+				local wasRetired = st._retired[key] ~= nil
+				local wasQuarantined = st._quarantined[key] ~= nil
 				if not st._seen[rep.provider] then st._seen[rep.provider] = {} end
 				if not st._seen[rep.provider][rep.handle] then st._seen[rep.provider][rep.handle] = true end
+				if wasRetired or wasQuarantined then
+					st._retired[key] = nil; st._quarantined[key] = nil
+					markUnsafe(rep.provider)
+				end
 				if #(rep.limits or {}) > 0 then
 					local ng = { provider = rep.provider, handle = rep.handle, fetchedAt = rep.fetchedAt, limits = sortedViews(rep.provider, rep.limits), availability = ageAvail(rep.fetchedAt) }
 					groups[#groups + 1] = ng; byKey[key] = ng
@@ -184,6 +223,7 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 			end
 		end
 		st._misses = {}
+		groups = finalize(groups)
 		return { quota = { revision = 2, state = "ok", groups = groups }, unsafeThrough = st.unsafeThrough, _misses = st._misses, _ordinals = st._ordinals, _retired = st._retired, _quarantined = st._quarantined, _seen = st._seen }
 	end
 
@@ -199,6 +239,8 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 	-- complete, ok
 	local present: {[string]: boolean} = {}
 	local newHandles: {[string]: boolean} = {}
+	local hadPrior: {[string]: boolean} = {}
+	for prov in pairs(st._seen) do hadPrior[prov] = true end
 	for _, rep in ipairs(envelope.reports or {}) do
 		local key = rep.provider .. "\0" .. rep.handle
 		local existing = byKey[key]
@@ -260,7 +302,7 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 				if not st._seen[rep.provider] then st._seen[rep.provider] = {} end
 				if not priorSeen then
 					st._seen[rep.provider][rep.handle] = true
-					newHandles[rep.provider] = true
+					if hadPrior[rep.provider] then newHandles[rep.provider] = true end
 				end
 				if #(rep.limits or {}) == 0 then
 					-- empty report for unknown handle: no group; if previously seen, retire
@@ -279,7 +321,13 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 						if ra ~= rb then return ra < rb end
 						return a.id < b.id
 					end)
+					local wasRetired = st._retired[key] ~= nil
+					local wasQuarantined = st._quarantined[key] ~= nil
 					st._quarantined[key] = nil
+					if wasRetired or wasQuarantined then
+						st._retired[key] = nil
+						markUnsafe(rep.provider)
+					end
 					local g = { provider = rep.provider, handle = rep.handle, fetchedAt = rep.fetchedAt, limits = nl, availability = ageAvail(rep.fetchedAt) }
 					groups[#groups + 1] = g
 					byKey[key] = g
@@ -341,26 +389,7 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 	end
 	groups = kept
 
-	-- Stable VM-local ordinals: assigned once, first-seen order, never re-derived.
-	for _, g in ipairs(groups) do
-		local prov = st._ordinals[g.provider] or {}
-		if prov[g.handle] == nil then
-			local maxOrd = 0
-			for _, o in pairs(prov) do if o > maxOrd then maxOrd = o end end
-			prov[g.handle] = maxOrd + 1
-		end
-		st._ordinals[g.provider] = prov
-		local ord = prov[g.handle]
-		g.name = (ord > 1) and (g.provider .. " #" .. ord) or g.provider
-	end
-
-	table.sort(groups, function(a, b)
-		local ra, rb = providerRank(a.provider), providerRank(b.provider)
-		if ra ~= rb then return ra < rb end
-		if a.provider ~= b.provider then return a.provider < b.provider end
-		return (a.name or "") < (b.name or "")
-	end)
-
+	groups = finalize(groups)
 	return { quota = { revision = 2, state = "ok", groups = groups }, unsafeThrough = st.unsafeThrough, _misses = st._misses, _ordinals = st._ordinals, _retired = st._retired, _quarantined = st._quarantined, _seen = st._seen }
 end
 
