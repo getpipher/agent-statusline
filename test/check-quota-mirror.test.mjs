@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { evaluate, runSchedule } from '../scripts/check-quota-mirror.mjs';
+import { evaluate, firstFailure, runSchedule } from '../scripts/check-quota-mirror.mjs';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 
@@ -161,4 +161,29 @@ test('runSchedule aborts immediately on a late tick', async () => {
   assert.equal(aborted, true);
   assert.equal(failure.reason, 'late-tick');
   assert.ok(samples.length < 50);
+});
+
+test('firstFailure reports the first failing constraint', () => {
+  const good = trace(FIVE);
+  assert.equal(firstFailure(FIVE, good), null);
+  // Missing provider: drop the stencil report at tick 60.
+  const missing = trace(FIVE, s => { s[60].inventory.reports = s[60].inventory.reports.filter(r => r.provider !== 'stencil'); });
+  assert.deepEqual(firstFailure(FIVE, missing), { index: 60, reason: 'report-mismatch' });
+  // Changed limit set: drop one xAI limit at tick 60.
+  const changed = trace(FIVE, s => { s[60].inventory.reports[3].limits.pop(); });
+  assert.deepEqual(firstFailure(FIVE, changed), { index: 60, reason: 'report-mismatch' });
+  // Regression: fetchedAt goes backwards at tick 61.
+  const regression = trace(FIVE, s => { s[61].inventory.reports[0].fetchedAt = s[60].inventory.reports[0].fetchedAt - 1; });
+  assert.deepEqual(firstFailure(FIVE, regression), { index: 61, reason: 'regression' });
+  // Excessive age: zai fetchedAt 360001 ms before wall at tick 0.
+  const age = trace(FIVE, s => { s[0].inventory.reports[0].fetchedAt = s[0].wall - 360001; });
+  assert.deepEqual(firstFailure(FIVE, age), { index: 0, reason: 'excessive-age' });
+  // Excessive advancing gap: jump >360000 ms between ticks 0 and 1.
+  const gap = trace(FIVE, s => { s[0].inventory.reports[0].fetchedAt = s[0].wall - 350000; s[1].inventory.reports[0].fetchedAt = s[1].wall - 1; });
+  assert.deepEqual(firstFailure(FIVE, gap), { index: 1, reason: 'excessive-gap' });
+  // Clock divergence: wall shifts +1001 ms at tick 60 (mono on schedule).
+  const divergence = trace(FIVE, s => { s[60].wall += 1001; s[60].inventory.reports.forEach(r => r.fetchedAt += 1001); });
+  assert.deepEqual(firstFailure(FIVE, divergence), { index: 60, reason: 'clock-divergence' });
+  // Span: 120 samples (one short).
+  assert.deepEqual(firstFailure(FIVE, good.slice(0, 120)), { index: -1, reason: 'insufficient-samples' });
 });
