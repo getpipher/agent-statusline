@@ -90,7 +90,7 @@ jobs:
           # Node 24's bundled npm (11.11.0) meets the floor. Fail loudly here
           # rather than dying opaquely at Publish time.
           npm_ver=$(npm -v)
-          if ! printf '%s\n11.5.1' "$npm_ver" | sort -V -C; then
+          if ! printf '11.5.1\n%s' "$npm_ver" | sort -V -C; then
             echo "::error::npm $npm_ver is below the 11.5.1 floor required for npm OIDC trusted publishing — upgrade Node (bundled npm >= 11.5.1; Node 24 ships 11.11.0)"
             exit 1
           fi
