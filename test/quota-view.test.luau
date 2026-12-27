@@ -32,6 +32,12 @@ assert(v.merge({ rotOpen = false }, {}).rotateSubs["opencode-go"] == false)
 assert(v.merge({}, {}).rotateSubs["xai-oauth"] == true)
 assert(v.merge({}, { ["xai-oauth"] = false }).rotateSubs["xai-oauth"] == false)
 
+-- Malformed config / rotateSubs normalize to {} instead of crashing.
+assert(v.merge(nil, {}).rotateSubs.zai == true)
+assert(v.merge("junk", {}).rotateSubs.zai == true)
+assert(v.merge({ rotateSubs = "junk" }, {}).rotateSubs.zai == true)
+assert(v.merge({ rotateSubs = 42, rotOpen = false }, {}).rotateSubs["opencode-go"] == false)
+
 -- Age gate is symmetric: future fetches are not live; stale is panel-only.
 local future = { revision = 2, state = "ok", groups = {{ provider = "zai", handle = "h", name = "zai",
 	fetchedAt = 2000, availability = "fresh", limits = { lim("zai:credits:5h", "5h", 10, 100000) } }} }
@@ -56,6 +62,12 @@ local cd = { revision = 2, state = "ok", groups = {{ provider = "zai", handle = 
 	fetchedAt = 1000, availability = "fresh", limits = { { id = "zai:credits:5h", label = "5h", status = "ok", resetMs = 1000 + 3600000 } } }} }
 local cdf = v.frame(cd, {}, 1000)
 assert(#cdf.turns == 1 and cdf.turns[1].bar == nil and cdf.turns[1].rows[1].reset == "1h 0m" and cdf.turns[1].rows[1].pace == nil)
+
+-- Usage without pace data (no durationMs): no heat, so no bar.
+local noPace = { revision = 2, state = "ok", groups = {{ provider = "zai", handle = "h", name = "zai",
+	fetchedAt = 1000, availability = "fresh", limits = { lim("zai:credits:5h", "5h", 42, 100000) } }} }
+local npf = v.frame(noPace, {}, 1000)
+assert(#npf.turns == 1 and npf.turns[1].rows[1].usage == 42 and npf.turns[1].rows[1].heat == nil and npf.turns[1].bar == nil)
 
 -- xAI trio: only the credits row carries Cost; slots are money-free.
 local xai = { revision = 2, state = "ok", groups = {{ provider = "xai-oauth", handle = "h", name = "xai", fetchedAt = 1000, availability = "fresh",

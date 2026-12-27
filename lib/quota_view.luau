@@ -94,7 +94,7 @@ function M.frame(quota: any, config: any, nowMs: number): any
 			local turn: any = { handle = g.handle, provider = g.provider, name = g.name or g.provider, rows = rows }
 			if g.availability == "degraded" then turn.degraded = true end
 			local first = rows[1]
-			if isFinite(first.usage) then
+			if isFinite(first.usage) and type(first.heat) == "string" then
 				turn.bar = { usagePct = first.usage, heat = first.heat }
 			end
 			out.turns[#out.turns + 1] = turn
@@ -124,9 +124,8 @@ function M.selectTurn(turns: any, previousHandle: string?, advance: boolean): an
 end
 
 function M.merge(config: any, answers: any): any
-	local out = deepCopy(config) or {}
-	out.rotateSubs = deepCopy(out.rotateSubs) or {}
-	-- Materialize Task 3 `enabled` semantics for every known raw provider
+	local out = if type(config) == "table" then deepCopy(config) else {}
+	out.rotateSubs = if type(out.rotateSubs) == "table" then deepCopy(out.rotateSubs) else {}
 	-- before answers, so a stored off survives and defaults are explicit.
 	-- `enabled` checks the raw map first, then legacy keys; xai-oauth has
 	-- no legacy key and defaults to true.
