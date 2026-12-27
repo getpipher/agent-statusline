@@ -28,6 +28,12 @@ jobs:
       - name: Money scan tests
         run: node --test test/money-scan.test.mjs
 
+
+      - name: Quota mirror idle gate tests
+        run: node --test test/check-quota-mirror.test.mjs
+      - name: Quota reports tests
+        run: node --test test/quota-reports.test.mjs
+
       - run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Typecheck
@@ -52,11 +58,10 @@ jobs:
           unzip -o -j /tmp/luau.zip luau -d "$RUNNER_TEMP/luau"
           chmod +x "$RUNNER_TEMP/luau/luau"
           export PATH="$RUNNER_TEMP/luau:$PATH"
-          luau test/quota-watchdog.test.luau
-          luau test/quota-codex-poll.test.luau
+          luau test/quota-poll.test.luau
+          luau test/secret-isolation.test.luau
+          bash test/secret-isolation.sh
           luau test/money-poll.test.luau
           luau test/money-view.test.luau
-          luau test/quota-keys.test.luau
-          luau test/quota-keys-robustness.test.luau
-          luau test/quota-stencil.test.luau
-          luau test/quota-ompauth.test.luau
+          luau test/quota-groups.test.luau
+          luau test/quota-view.test.luau

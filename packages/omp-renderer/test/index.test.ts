@@ -312,3 +312,31 @@ test("drift window: row shows on fresh bind, drops >60s later at a tick, rebind 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("widget renders revision 2 quota group through the file reader", () => {
+  const dir = mkdtempSync(join(tmpdir(), "asl-quota-test-"));
+  const prevEnv = process.env.TERN_CONFIG_DIR;
+  process.env.TERN_CONFIG_DIR = dir;
+  try {
+    const { pi, handlers } = makePi();
+    agentStatusline(pi);
+    const pluginData = join(dir, "plugin-data", "agent-statusline");
+    mkdirSync(pluginData, { recursive: true });
+    const now = Date.now();
+    writeFileSync(join(pluginData, "kv.json"), JSON.stringify({ "asl/snapshot": {
+      seq: 1, updatedMs: now,
+      quota: { revision: 2, state: "ok", groups: [{ provider: "new", handle: "a".repeat(64), name: "new", availability: "fresh", fetchedAt: now,
+        limits: [{ id: "one", label: "daily", status: "limited" }] }] },
+    } }));
+    const ctx = makeCtx("quota-session");
+    fire(handlers, "session_start", ctx.ctx);
+    const component = ctx.factories[0]?.(null, themeStub);
+    assert.ok(component);
+    const out = component.render().join("\n");
+    assert.match(out, /limited/);
+    assert.doesNotMatch(out, /zai|GO/);
+  } finally {
+    if (prevEnv === undefined) delete process.env.TERN_CONFIG_DIR; else process.env.TERN_CONFIG_DIR = prevEnv;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

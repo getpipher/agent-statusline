@@ -13,7 +13,7 @@
 //   6 drift     ⚠ pins drift: omp <found> ≠ <pin> … — VERSIONS.md §4   only on pin drift, first 60 s of session (non-rotating)
 import { formatReset, formatResetAbs, formatWeekday } from "./format.ts";
 import type { AccentFn, SessionAccentInputs } from "./accent.ts";
-import type { AslDeen, AslMoneyWindow, AslProvider, AslSnapshot, AslWindow } from "./read.ts";
+import type { AslDeen, AslMoneyWindow, AslProvider, AslQuotaGroup, AslQuotaLimit, AslSnapshot, AslWindow } from "./read.ts";
 import { OMP_PIN, TERN_PIN } from "./pins.ts";
 import { pinDrift } from "./versions.ts";
 
@@ -76,29 +76,35 @@ export function rotateOn(v: RotateToggle): boolean {
 // always advances exactly one group — while the ≥5 s floor keeps streaming
 // chunk renders (sub-5 s apart) from flipping the provider frantically.
 const ROTATE_MIN_MS = 5000;
-let rotateIdx = 0;
+let rotateSel: string | null = null;
 let rotateAdvancedMs = 0;
 
 /** Test hook: rotation state is process-wide module state. */
 export function resetRotationState(): void {
-  rotateIdx = 0;
+  rotateSel = null;
   rotateAdvancedMs = 0;
 }
 
-function currentGroupIndex(now: number, count: number): number {
-  if (count <= 0) return 0;
-  // First render ever, or time moved backwards / re-rendered at ≤ the last
-  // advance's instant (test suites restart at NOW): re-anchor to the first
-  // group instead of advancing, so selection stays deterministic.
-  if (rotateAdvancedMs === 0 || now <= rotateAdvancedMs) {
-    rotateAdvancedMs = now;
-    return rotateIdx % count;
+function currentGroupIndex(now: number, keys: string[]): number {
+  if (keys.length === 0) return 0;
+  const existing = rotateSel !== null ? keys.indexOf(rotateSel) : -1;
+  if (existing >= 0 && now <= rotateAdvancedMs) {
+    // Unchanged snapshot ticks: preserve cursor, do not advance.
+    return existing;
   }
-  if (now - rotateAdvancedMs >= ROTATE_MIN_MS) {
-    rotateIdx = (rotateIdx + 1) % count;
-    rotateAdvancedMs = now;
+  if (existing >= 0 && now - rotateAdvancedMs < ROTATE_MIN_MS) {
+    return existing;
   }
-  return rotateIdx % count;
+  if (existing >= 0) {
+    const next = keys[(existing + 1) % keys.length];
+    rotateSel = next;
+    rotateAdvancedMs = now;
+    return keys.indexOf(next);
+  }
+  // Expired selection (removed / first render): replace immediately with first key.
+  rotateSel = keys[0]!;
+  rotateAdvancedMs = now;
+  return 0;
 }
 
 export interface RotateConfig {
@@ -106,6 +112,7 @@ export interface RotateConfig {
   opencode?: RotateToggle;
   codex?: RotateToggle;
   stencil?: RotateToggle;
+  byProvider?: Record<string, RotateToggle>;
 }
 
 // Pace gap, snapshot-carried: the host stores window × (usage% − elapsed%)/100
@@ -336,6 +343,82 @@ export interface RenderEnv {
   driftVisible?: boolean;
 }
 
+
+const GROUP_LABEL: Record<string, string> = {
+  zai: "zai", "opencode-go": "GO", "openai-codex": "codex", stencil: "stencil", "xai-oauth": "xai",
+};
+
+function groupLabel(g: AslQuotaGroup): string {
+  const base = GROUP_LABEL[g.provider];
+  if (!base) return g.name;
+  // Preserve Task 3 ordinal suffix ("zai #2") from name when present.
+  const suffix = g.name.slice(g.provider.length);
+  return suffix.startsWith(" #") ? base + suffix : base;
+}
+
+function quotaEnabled(rot: RotateConfig, provider: string): boolean {
+  const v = rot.byProvider?.[provider];
+  if (v !== undefined) return rotateOn(v);
+  const legacy: Record<string, RotateToggle> = { zai: rot.zai, "opencode-go": rot.opencode, "openai-codex": rot.codex, stencil: rot.stencil };
+  if (legacy[provider] !== undefined) return rotateOn(legacy[provider]);
+  return true;
+}
+
+function quotaAgeOk(g: AslQuotaGroup, now: number): boolean {
+  if (g.fetchedAt <= 0) return false;
+  return now - g.fetchedAt <= 360_000;
+}
+
+function limitVisible(l: AslQuotaLimit, now: number): boolean {
+  return !(l.resetMs !== undefined && l.resetMs <= now);
+}
+
+function limitSeg(theme: SlTheme, l: AslQuotaLimit, now: number): string {
+  const label = l.label; // aliased by Task 3; windowLabel is raw source text, never display
+  const hasUsage = l.usagePct !== undefined;
+  const hasInterval = l.durationMs !== undefined && l.durationMs > 0 && l.resetMs !== undefined
+    && l.resetMs - l.durationMs <= now && now < l.resetMs;
+  const hasElapsed = hasInterval;
+  const parts: string[] = [];
+  let pace: { text: string; token: string } | null = null;
+  if (hasUsage) {
+    const usage = l.usagePct! > 100 ? "100%+" : `${Math.round(l.usagePct!)}%`;
+    if (hasElapsed) {
+      const elapsed = 100 * (now - (l.resetMs! - l.durationMs!)) / l.durationMs!;
+      pace = paceFromOverSec(l.durationMs! * (l.usagePct! - elapsed) / 100_000);
+      parts.push(theme.fg(heat(l.usagePct!), `${label} ${usage}/${Math.round(elapsed)}%`));
+    } else {
+      parts.push(theme.fg(heat(l.usagePct!), `${label} ${usage}`));
+    }
+  } else {
+    parts.push(theme.fg("dim", label));
+  }
+  if (hasUsage && hasInterval && l.usd !== undefined) {
+    parts.push(theme.fg("dim", " · "), theme.fg("success", `$${l.usd.toFixed(2)}`));
+    if (l.tokens !== undefined) parts.push(theme.fg("dim", ` ${fmtTokens(l.tokens)}`));
+  }
+  if (l.status !== undefined) parts.push(theme.fg("dim", ` ${l.status}`));
+  if (l.resetMs !== undefined) {
+    parts.push(theme.fg("dim", " ("));
+    if (pace) parts.push(theme.fg(pace.token, pace.text), theme.fg("dim", " · "));
+    parts.push(theme.fg("dim", formatReset(l.resetMs, now)), theme.fg("dim", ` · ${formatResetAbs(l.resetMs, now)}`), theme.fg("dim", ")"));
+  }
+  return parts.join("");
+}
+
+function quotaGroupLines(theme: SlTheme, g: AslQuotaGroup, now: number, accent: AccentFn | null): string[] {
+  if (g.availability === "ambiguous" || g.availability === "stale") return [];
+  const glyph = accent ?? ((t: string) => theme.fg("dim", t));
+  const label = groupLabel(g);
+  const visible = g.limits.filter((l) => limitVisible(l, now));
+  if (visible.length === 0) {
+    return g.availability === "degraded" ? [` ${glyph("󰚯")} ${glyph(label)} ${theme.fg("dim", "degraded")}`] : [];
+  }
+  const rows = visible.map((l) => ` ${glyph("󰚯")} ${glyph(label)} ${limitSeg(theme, l, now)}`);
+  if (g.availability === "degraded") rows.push(` ${glyph("󰚯")} ${glyph(label)} ${theme.fg("dim", "degraded")}`);
+  return rows;
+}
+
 export function renderRows(snap: AslSnapshot, env: RenderEnv): string[] {
   const { theme, now } = env;
   const sep = theme.fg("dim", " · ");
@@ -359,39 +442,59 @@ export function renderRows(snap: AslSnapshot, env: RenderEnv): string[] {
   // advances (module state — see currentGroupIndex for why a time bucket
   // cannot work).
   const rot = env.rotate ?? {};
-  const groups: string[][] = [];
+  if (snap.quota !== undefined) {
+    const keys: string[] = [];
+    const qgroups: string[][] = [];
+    const seen = new Set<string>();
+    for (const g of snap.quota.groups) {
+      if (!quotaEnabled(rot, g.provider)) continue;
+      if (!quotaAgeOk(g, now)) continue;
+      const key = `${g.provider}\0${g.handle}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const rows = quotaGroupLines(theme, g, now, accent);
+      if (rows.length === 0) continue;
+      keys.push(key);
+      qgroups.push(rows);
+    }
+    if (snap.quota.revision === 2 && qgroups.length > 0) lines.push(...qgroups[currentGroupIndex(now, keys)]);
+    // quota present: legacy providers never fall back.
+  } else {
+    const groups: string[][] = [];
+    const keys: string[] = [];
   if (rotateOn(rot.zai)) {
     if (snap.zai && snap.zai.windows.length > 0 && providerFresh(snap.zai, now)) {
-      groups.push(providerLines(theme, "zai", snap.zai, now, accent));
+      groups.push(providerLines(theme, "zai", snap.zai, now, accent)); keys.push("zai");
     } else if (snap.errors?.zai || (snap.zai && snap.zai.windows.length > 0)) {
-      groups.push([degradedLine(theme, "zai", snap.zai, snap.errors?.zai, now, accent)]);
+      groups.push([degradedLine(theme, "zai", snap.zai, snap.errors?.zai, now, accent)]); keys.push("zai");
     }
   }
   if (rotateOn(rot.opencode)) {
     // Display label "GO" matches the Tern widget naming; internal keys stay "opencode".
     if (snap.opencode && snap.opencode.windows.length > 0 && providerFresh(snap.opencode, now)) {
-      groups.push(providerLines(theme, "GO", snap.opencode, now, accent));
+      groups.push(providerLines(theme, "GO", snap.opencode, now, accent)); keys.push("GO");
     } else if (snap.errors?.opencode || (snap.opencode && snap.opencode.windows.length > 0)) {
-      groups.push([degradedLine(theme, "GO", snap.opencode, snap.errors?.opencode, now, accent)]);
+      groups.push([degradedLine(theme, "GO", snap.opencode, snap.errors?.opencode, now, accent)]); keys.push("GO");
     }
   }
   const codex = snap.codex;
   if (rotateOn(rot.codex)) {
     if (codex && codex.windows.length > 0 && providerFresh(codex, now)) {
-      groups.push(providerLines(theme, "codex", codex, now, accent));
+      groups.push(providerLines(theme, "codex", codex, now, accent)); keys.push("codex");
     } else if (codex && codex.windows.length > 0) {
-      groups.push([degradedLine(theme, "codex", codex, null, now, accent)]);
+      groups.push([degradedLine(theme, "codex", codex, null, now, accent)]); keys.push("codex");
     }
   }
   const stencil = snap.stencil;
   if (rotateOn(rot.stencil)) {
     if (stencil && stencil.windows.length > 0 && providerFresh(stencil, now)) {
-      groups.push(providerLines(theme, "stencil", stencil, now, accent));
+      groups.push(providerLines(theme, "stencil", stencil, now, accent)); keys.push("stencil");
     } else if (snap.errors?.stencil || (stencil && stencil.windows.length > 0)) {
-      groups.push([degradedLine(theme, "stencil", stencil, snap.errors?.stencil, now, accent)]);
+      groups.push([degradedLine(theme, "stencil", stencil, snap.errors?.stencil, now, accent)]); keys.push("stencil");
     }
   }
-  if (groups.length > 0) lines.push(...groups[currentGroupIndex(now, groups.length)]);
+    if (groups.length > 0) lines.push(...groups[currentGroupIndex(now, keys)]);
+  }
   if (env.stamp) {
     const version = versionLine(theme, env.stamp, accent);
     if (version) lines.push(version);

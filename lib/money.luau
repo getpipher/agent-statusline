@@ -1,7 +1,7 @@
 --!strict
 -- Run the ledger scan outside the host VM; only a completed aggregate crosses back.
 local M = {}
-local windows = require("./windows")
+local intervals = require("./money_intervals")
 
 local POLL_MS = 180000
 local TIMEOUT_MS = 600000
@@ -14,7 +14,7 @@ local RESULT_FIELDS: { [string]: boolean } = {
 }
 
 local onPart: ((any, string?) -> ())? = nil
-local windowsSource: (() -> { { key: string, windows: { any }? } }?)? = nil
+local windowsSource: (() -> any)? = nil
 local inFlight: { watchdog: any, child: any, chunks: { string } }? = nil
 local stopped = false
 local pollTimer: any = nil
@@ -37,52 +37,14 @@ local function validBucket(v: any): boolean
 	return true
 end
 
--- byWindow buckets additionally carry interval identity: a numeric, positive
--- resetMs marking the scanned interval's end. Totals buckets never carry it,
--- so validBucket's strict key set is deliberately not reused here.
-local function validWindowBucket(v: any): boolean
-	if type(v) ~= "table" or not finite(v.usd) or not finite(v.tokens) or not finite(v.resetMs) or v.resetMs <= 0 then
-		return false
-	end
-	for key in v do
-		if key ~= "usd" and key ~= "tokens" and key ~= "resetMs" then
-			return false
-		end
-	end
-	return true
+-- Attach scan byWindow (Spend[]) onto live quota-group limits.
+-- Delegates to lib/money_intervals (eligible intervals + exact five-field match).
+function M.intervals(groups: any, nowMs: number, unsafeThrough: any): any
+	return intervals.intervals(groups, nowMs, unsafeThrough)
 end
 
--- Attach scan byWindow spend onto live quota windows. Mutates window tables
--- in place; expired or unmatched windows get no usd/tokens keys at all.
-function M.attachSpend(byWindow: any, now: number, providers: { { key: string, windows: { any }? } }): ()
-	if type(providers) ~= "table" then
-		return
-	end
-	for _, provider in providers do
-		if type(provider) == "table" and type(provider.key) == "string" and type(provider.windows) == "table" then
-			local labels = if type(byWindow) == "table" then byWindow[provider.key] else nil
-			for _, w in provider.windows do
-				if type(w) == "table" then
-					-- Clear first: re-publishes reuse the same window tables, so a
-					-- previously attached value must not survive expiry or a
-					-- later scan that drops the label.
-					w.usd = nil
-					w.tokens = nil
-					if type(labels) == "table" and type(w.label) == "string"
-						and type(w.resetMs) == "number" and w.resetMs > now then
-						local bucket = labels[w.label]
-						-- resetMs equality ties the bucket to this exact interval:
-						-- a same-label bucket scanned before the window rolled
-						-- forward must not attach to the new interval.
-						if validWindowBucket(bucket) and bucket.resetMs == w.resetMs then
-							w.usd = bucket.usd
-							w.tokens = bucket.tokens
-						end
-					end
-				end
-			end
-		end
-	end
+function M.attachSpend(byWindow: any, nowMs: number, groups: any, unsafeThrough: any): ()
+	intervals.attachSpend(byWindow, nowMs, groups, unsafeThrough)
 end
 
 local function resolveRepoName(): string?
@@ -133,18 +95,19 @@ local function readPatch(stdout: string?): any?
 		end
 	end
 	if part.byWindow ~= nil then
-		if type(part.byWindow) ~= "table" then
-			return nil
-		end
-		for providerKey, labels in part.byWindow do
-			if type(providerKey) ~= "string" or type(labels) ~= "table" then
+		if type(part.byWindow) ~= "table" then return nil end
+		for _, spend in part.byWindow do
+			if type(spend) ~= "table" or type(spend.provider) ~= "string" or spend.provider == ""
+				or type(spend.handle) ~= "string" or spend.handle == ""
+				or type(spend.id) ~= "string" or spend.id == ""
+				or not finite(spend.durationMs) or spend.durationMs <= 0 or spend.durationMs % 1 ~= 0
+				or not finite(spend.resetMs) or spend.resetMs <= 0 or spend.resetMs % 1 ~= 0
+				or not finite(spend.usd) or not finite(spend.tokens) then
 				return nil
 			end
-			for label, bucket in labels do
-				if type(label) ~= "string" or not validWindowBucket(bucket) then
-					return nil
-				end
-			end
+			local n = 0
+			for _ in pairs(spend) do n += 1 end
+			if n ~= 7 then return nil end
 		end
 	end
 
@@ -176,39 +139,22 @@ end
 -- Build the ASL_WINDOWS spec from the host's current quota windows. Returns
 -- nil when nothing is known yet or encoding fails; the scan then emits no
 -- byWindow (existing totals behavior is unchanged).
+local function epochMs(): number
+	return os.time() * 1000
+end
+
 local function windowsEnv(): { [string]: string }?
-	if windowsSource == nil then
-		return nil
+	if windowsSource == nil then return nil end
+	local ok, scope = pcall(windowsSource)
+	if not ok or type(scope) ~= "table" then return nil end
+	local groups, unsafeThrough = scope[1], scope[2]
+	if type(groups) ~= "table" then return nil end
+	local ivs = intervals.intervals(groups, epochMs(), unsafeThrough)
+	if #ivs == 0 then
+		return { ASL_WINDOWS = "[]" }
 	end
-	local ok, providers = pcall(windowsSource)
-	if not ok or type(providers) ~= "table" then
-		return nil
-	end
-	local spec: { [string]: { [string]: { resetMs: number, lenMs: number } } } = {}
-	for _, provider in providers do
-		if type(provider) == "table" and type(provider.key) == "string" and type(provider.windows) == "table" then
-			local labels: { [string]: { resetMs: number, lenMs: number } }? = nil
-			for _, w in provider.windows do
-				if type(w) == "table" and type(w.label) == "string" and type(w.resetMs) == "number" and finite(w.resetMs) and w.resetMs > 0 then
-					local okLen, len = pcall(windows.lenFor, w)
-					if okLen and type(len) == "number" and finite(len) and len > 0 then
-						labels = labels or {}
-						labels[w.label] = { resetMs = w.resetMs, lenMs = len }
-					end
-				end
-			end
-			if labels ~= nil then
-				spec[provider.key] = labels
-			end
-		end
-	end
-	if next(spec) == nil then
-		return nil
-	end
-	local okEncode, encoded = pcall(tern.json.encode, spec)
-	if not okEncode or type(encoded) ~= "string" or encoded == "" then
-		return nil
-	end
+	local okEncode, encoded = pcall(tern.json.encode, tern.json.array(ivs))
+	if not okEncode or type(encoded) ~= "string" or encoded == "" then return nil end
 	return { ASL_WINDOWS = encoded }
 end
 
@@ -324,11 +270,11 @@ function M.requestPoll()
 	pollTimer = nextTimer
 end
 
-function M.setWindows(source: (() -> { { key: string, windows: { any }? } }?)?)
+function M.setWindows(source: (() -> any)?)
 	windowsSource = source
 end
 function M.start(cb: (part: any, err: string?) -> ())
-	if not stopped and onPart == nil then
+	if onPart == nil then
 		onPart = cb
 		poll()
 	end

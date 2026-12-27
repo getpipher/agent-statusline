@@ -6,19 +6,19 @@
 -- patch; last-good data kept on provider failure; errors.* records why).
 -- The panel block ("plugin.agent-statusline.panel") is defined here in the
 -- panel phase; the manifest's [[blocks]] table lands with it.
-local zai = require("./lib/quota_zai")
-local opencode = require("./lib/quota_opencode")
-local codex = require("./lib/quota_codex")
-local stencil = require("./lib/quota_stencil")
+local quotaPoll = require("./lib/quota_poll")
+local quotaGroups = require("./lib/quota_groups")
 local deen = require("./lib/deen")
 local money = require("./lib/money")
 local moneyView = require("./lib/money_view")
 local format = require("./lib/format")
 local windows = require("./lib/windows")
+local quotaView = require("./lib/quota_view")
 local bridge = require("./lib/bridge")
 
 local seq = 0
 local snapshot: any = nil
+local quotaState: any = nil
 
 -- Wall-clock epoch ms (os.time, NOT tern.now — that one is monotonic).
 local function epochMs(): number
@@ -35,46 +35,53 @@ local function publish()
 	local minutes = config.escalateMinutes
 	snapshot.config = if type(minutes) == "number" and minutes == minutes and minutes ~= math.huge and minutes ~= -math.huge and minutes > 0
 		then { escalateMinutes = minutes } else nil
-	money.attachSpend(snapshot.money and snapshot.money.byWindow, epochMs(), {
-		{ key = "zai", windows = snapshot.zai and snapshot.zai.windows },
-		{ key = "opencode", windows = snapshot.opencode and snapshot.opencode.windows },
-		{ key = "codex", windows = snapshot.codex and snapshot.codex.windows },
-		{ key = "stencil", windows = snapshot.stencil and snapshot.stencil.windows },
-	})
+	if quotaState ~= nil and type(quotaState.quota) == "table" then
+		-- Tag empty arrays so tern.json encodes them as [] (not {}).
+		local q = quotaState.quota
+		tern.json.array(q.groups)
+		for _, g in ipairs(q.groups or {}) do
+			if type(g) == "table" then tern.json.array(g.limits) end
+		end
+		snapshot.quota = q
+	end
+	-- Attach spend onto the live groups (mutates limit tables in place), then frame.
+	if quotaState ~= nil then
+		money.attachSpend(snapshot.money and snapshot.money.byWindow, epochMs(), quotaState.quota and quotaState.quota.groups or {}, quotaState.unsafeThrough)
+	end
 	if not pcall(tern.kv.set, "asl/snapshot", snapshot) then
 		tern.log.warn("could not publish statusline snapshot")
 	end
 end
 
-local requestedWindowsPoll = false
-
--- Issue #51: the startup money scan runs before any quota poller has
--- delivered windows, so its byWindow section is empty for a full cycle.
--- When the first quota patch carrying a usable window lands and the money
--- section still lacks byWindow, request a short-delay money re-poll.
-local function patchHasWindows(patch: any): boolean
-	if type(patch) ~= "table" or type(patch.windows) ~= "table" then
-		return false
-	end
-	for _, w in patch.windows do
-		if type(w) == "table" and type(w.label) == "string" and type(w.resetMs) == "number" and w.resetMs == w.resetMs and w.resetMs > 0 then
-			return true
+local lastRequestedKey: string? = nil
+local function onQuotaEnvelope(env: any)
+	quotaState = quotaGroups.reconcile(quotaState, env, epochMs())
+	-- Only re-poll when live eligibility (captured interval tuples) changes.
+	local groups = quotaState.quota and quotaState.quota.groups
+	if type(groups) == "table" then
+		local ivs = money.intervals(groups, epochMs(), quotaState.unsafeThrough)
+		local parts: { string } = {}
+		for _, iv in ipairs(ivs) do
+			parts[#parts + 1] = tostring(iv.provider) .. "\0" .. tostring(iv.handle) .. "\0" .. tostring(iv.id) .. "\0" .. tostring(iv.durationMs) .. "\0" .. tostring(iv.resetMs)
+		end
+		table.sort(parts)
+		local key = table.concat(parts, "\n")
+		if key ~= lastRequestedKey then
+			lastRequestedKey = key
+			money.requestPoll()
 		end
 	end
-	return false
+	publish()
 end
 
 local function mergeProvider(name: string, patch: any, err: string?)
-	if snapshot == nil then
-		return
-	end
-	if patch ~= nil then
-		snapshot[name] = patch
-	end
-	snapshot.errors[name] = err
-	if not requestedWindowsPoll and patchHasWindows(patch) and snapshot.money ~= nil and snapshot.money.byWindow == nil then
-		requestedWindowsPoll = true
-		money.requestPoll()
+	if snapshot == nil then return end
+	if name == "money" then
+		if patch ~= nil then snapshot.money = patch end
+		snapshot.errors.money = err
+	elseif name == "deen" then
+		if patch ~= nil then snapshot.deen = patch end
+		snapshot.errors.deen = err
 	end
 	publish()
 end
@@ -104,6 +111,7 @@ local function seedMoney(): any
 			return nil -- malformed persisted shape; don't trust it
 		end
 	end
+	m.byWindow = nil -- legacy buckets are dropped; global totals preserved
 	return m
 end
 
@@ -111,46 +119,20 @@ snapshot = {
 	seq = 0,
 	updatedMs = epochMs(),
 	money = seedMoney(), -- bridge a recent completed scan across reload
-	zai = nil,
-	opencode = nil,
-	stencil = nil,
+	quota = { revision = 2, state = "unavailable", groups = tern.json.array({}) },
 	deen = nil,
-	errors = { zai = nil, opencode = nil, deen = nil, money = nil, stencil = nil },
+	errors = { deen = nil, money = nil },
 }
 publish()
 
--- Feed the money scan the current quota windows so its byWindow totals join
--- the same intervals the quota pollers report. money owns lenFor/encoding.
 money.setWindows(function()
-	return {
-		{ key = "zai", windows = snapshot.zai and snapshot.zai.windows },
-		{ key = "opencode", windows = snapshot.opencode and snapshot.opencode.windows },
-		{ key = "codex", windows = snapshot.codex and snapshot.codex.windows },
-		{ key = "stencil", windows = snapshot.stencil and snapshot.stencil.windows },
-	}
+	if quotaState == nil then return nil end
+	return { quotaState.quota and quotaState.quota.groups or {}, quotaState.unsafeThrough }
 end)
 
-zai.start(function(part, err)
-	mergeProvider("zai", part, err)
-end)
-opencode.start(function(part, err)
-	mergeProvider("opencode", part, err)
-end)
-stencil.start(function(part, err)
-	mergeProvider("stencil", part, err)
-end)
-codex.start(function(part, err)
-	if err and not codex.fresh(snapshot.codex, epochMs()) then
-		part = { windows = tern.json.array({}) }
-	end
-	mergeProvider("codex", part, err)
-end)
-deen.start(function(part, err)
-	mergeProvider("deen", part, err)
-end)
-money.start(function(part, err)
-	mergeProvider("money", part, err)
-end)
+quotaPoll.start(onQuotaEnvelope)
+deen.start(function(part, err) mergeProvider("deen", part, err) end)
+money.start(function(part, err) mergeProvider("money", part, err) end)
 
 -- Honor manual refresh requests (window "Refresh" widget button / command):
 -- a stamp newer than the last handled one forces an immediate cycle on every
@@ -160,10 +142,7 @@ local function pollRefreshRequest()
 	local v = bridge.readRefresh()
 	if v ~= nil and v > lastRefreshHandled then
 		lastRefreshHandled = v
-		zai.refresh()
-		opencode.refresh()
-		stencil.refresh()
-		codex.refresh()
+		quotaPoll.refresh()
 		deen.refresh()
 		money.refresh()
 	end
@@ -181,6 +160,7 @@ refreshTimer = tern.timer(10000, refreshLoop)
 tern.on("unload", function(_cx)
 	refreshTimer:cancel()
 	refreshTimer = nil
+	quotaPoll.stop()
 	money.stop()
 end)
 
@@ -289,7 +269,7 @@ local function panelMoney(snap: any, now: number): any
 	return ui.card(head, { ui.kv(items) })
 end
 
-local function panelWindows(snap: any, now: number): any?
+local function panelQuota(snap: any, now: number): any?
 	local cols: { any } = tern.json.array({
 		{ id = "win", head = "Window" },
 		{ id = "usage", head = "Usage" },
@@ -298,94 +278,83 @@ local function panelWindows(snap: any, now: number): any?
 		{ id = "resets", head = "Resets" },
 	})
 	local rows: { any } = tern.json.array({})
-	local providers: { any } = {
-		{ "zai", snap.zai },
-		{ "opencode", snap.opencode },
-		{ "codex", if codex.fresh(snap.codex, now) then snap.codex else nil },
-		{ "stencil", if stencil.fresh(snap.stencil, now) then snap.stencil else nil },
-	}
-	for _, pr in providers do
-		local label, data = pr[1], pr[2]
-		if type(data) == "table" and type(data.windows) == "table" then
-			for _, w in data.windows do
-				if type(w) == "table" and type(w.usagePct) == "number" then
-					local len = windows.lenFor(w)
-					local pace = windows.paceText(len, w.usagePct, w.elapsedPct or 0)
-					local paceTone = if (w.paceOverSec or 0) > 0 then "warning" else "success"
+	local frame = quotaView.frame(type(snap.quota) == "table" and snap.quota or nil, bridge.readConfig(), now)
+	for _, panelRow in ipairs(frame.panel or {}) do
+		if type(panelRow) == "table" then
+			local reason = if type(panelRow.reason) == "string" then panelRow.reason else nil
+			if reason ~= nil then
+				rows[#rows + 1] = {
+					{ ui.span(panelRow.name or panelRow.provider, "mono") },
+					{ ui.span(tostring(reason), "dim") },
+					{}, {}, {},
+				}
+			else
+				for _, row in ipairs(panelRow.rows or {}) do
 					rows[#rows + 1] = {
-						{ ui.span(label .. " " .. w.label, "mono") },
-						ui.meter_cell(math.max(0, math.min(1, w.usagePct / 100)), { 0.7, 0.9 }),
-						{ ui.span(if pace ~= "" then pace else "—", paceTone) },
-						if type(w.usd) == "number" then { ui.span("$" .. format.formatMoney(w.usd) .. (if type(w.tokens) == "number" then " · " .. format.fmtTokens(w.tokens) else ""), "dim") } else {},
-						{ ui.span(format.formatResetAbs(w.resetMs, now), "dim") },
+						{ ui.span((panelRow.name or quotaGroups.displayLabel(panelRow.provider)) .. " " .. (row.label or ""), "mono") },
+						if type(row.usage) == "number" then ui.meter_cell(math.max(0, math.min(1, row.usage / 100)), { 0.7, 0.9 }) else {},
+						{ ui.span(if type(row.pace) == "string" and row.pace ~= "" then row.pace else "—", if type(row.heat) == "string" and row.heat == "error" then "error" elseif type(row.heat) == "string" and row.heat == "warn" then "warning" else "success") },
+						if type(row.cost) == "table" then { ui.span("$" .. format.formatMoney(row.cost.usd) .. (if type(row.cost.tokens) == "number" then " · " .. format.fmtTokens(row.cost.tokens) else ""), "dim") } else {},
+						{ ui.span(if type(row.reset) == "string" then row.reset else "—", "dim") },
 					}
 				end
 			end
 		end
 	end
-	if #rows == 0 then
-		return nil
-	end
-	return ui.card({ ui.span("Quota windows", "strong") }, { ui.table(cols, rows) })
-end
-
-local function panelCodex(snap: any, now: number): any?
-	if not codex.fresh(snap.codex, now) or type(snap.codex.details) ~= "table" then
-		return nil
-	end
-	local details = snap.codex.details
-	local fields: { any } = {
-		{ "Plan", details.planType },
-		{ "Credit balance", details.creditBalance },
-		{ "Earned resets", details.resetCredits },
-	}
-	local items: { any } = {}
-	for _, field in fields do
-		local value = field[2]
-		if type(value) == "string" or type(value) == "number" then
-			items[#items + 1] = { { ui.span(field[1], "") }, { ui.span(tostring(value), "") } }
+	local ageText = "source: omp quota reports · no data"
+	if type(snap.quota) == "table" then
+		local newest: number? = nil
+		for _, g in ipairs(snap.quota.groups or {}) do
+			if type(g) == "table" and type(g.fetchedAt) == "number" and (newest == nil or g.fetchedAt > newest) then newest = g.fetchedAt end
+		end
+		if newest ~= nil then
+			ageText = "source: omp quota reports · " .. format.formatSpan(math.max(0, now - newest)) .. " old"
+		else
+			ageText = "source: omp quota reports (" .. tostring(snap.quota.state) .. ") · local reread only"
 		end
 	end
-	return if #items > 0 then ui.card({ ui.span("Codex subscription", "strong") }, { ui.kv(items) }) else nil
+	if #rows == 0 then
+		return ui.card({ ui.span("Quota", "strong") }, { ui.text({ ui.span(ageText, "muted") }) })
+	end
+	return ui.card({ ui.span("Quota · " .. ageText, "strong") }, { ui.table(cols, rows) })
 end
 
 local panelDef = {
-	init = function(_cx, _args, _saved)
-		return {}
+	init = function(cx, _args, _saved)
+		local state: any = { closed = false, timer = nil }
+		local arm: () -> ()
+		arm = function()
+			if state.closed then return end
+			pcall(function() cx:render() end)
+			if state.closed then return end
+			state.timer = tern.timer(5000, arm)
+		end
+		state.timer = tern.timer(5000, arm)
+		return state
+	end,
+	unmount = function(state, _cx)
+		state.closed = true
+		if state.timer ~= nil then pcall(function() state.timer:cancel() end) end
 	end,
 	view = function(_state, _cx)
 		local now = os.time() * 1000
-		local ok, snap = pcall(tern.kv.get, "asl/snapshot")
-		if not ok or type(snap) ~= "table" then
+		local snap = snapshot
+		if type(snap) ~= "table" then
 			return { main = ui.col({ ui.text({ ui.span("waiting for first snapshot…", "muted") }) }) }
 		end
 		local parts: { any } = { panelInfoHeader(snap, now) }
 		local prayers = panelPrayers(snap, now)
-		if prayers then
-			parts[#parts + 1] = prayers
-		end
+		if prayers then parts[#parts + 1] = prayers end
 		local moneyCard = panelMoney(snap, now)
-		if moneyCard then
-			parts[#parts + 1] = moneyCard
-		end
-		local winCard = panelWindows(snap, now)
-		if winCard then
-			parts[#parts + 1] = winCard
-		end
-		local codexCard = panelCodex(snap, now)
-		if codexCard then
-			parts[#parts + 1] = codexCard
-		end
+		if moneyCard then parts[#parts + 1] = moneyCard end
+		local quotaCard = panelQuota(snap, now)
+		if quotaCard then parts[#parts + 1] = quotaCard end
 		local footer = "asl " .. PLUGIN_VERSION
-		if ternVersion then
-			footer = footer .. " · tern " .. (ternVersion :: string)
-		end
+		if ternVersion then footer = footer .. " · tern " .. (ternVersion :: string) end
 		parts[#parts + 1] = ui.text({ ui.span(footer, "dim") })
 		return { main = ui.col(parts) }
 	end,
-	title = function(_state)
-		return "Status Panel"
-	end,
+	title = function(_state) return "Status Panel" end,
 }
 
 tern.block.define("panel", panelDef)

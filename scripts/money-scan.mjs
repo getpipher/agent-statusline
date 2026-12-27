@@ -2,6 +2,7 @@
 import { constants } from 'node:fs';
 import { open, opendir, stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const HOUR_MS = 3_600_000;
 const MAX_STDOUT_BYTES = 1024 * 1024; // Protocol limit, including the trailing newline.
@@ -13,14 +14,7 @@ const isoStamp = /^(\d{4})-(\d\d)-(\d\d)(?:[Tt ](\d\d):(\d\d)(?::(\d\d))?(?:\.(\
 const PROVIDER_KEYS = { stencil: 'stencil', zai: 'zai', codex: 'codex', 'openai-codex': 'codex', 'opencode-go': 'opencode' };
 
 function parseWindowsSpec() {
-  const raw = process.env.ASL_WINDOWS;
-  if (raw === undefined) return null;
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
+  return process.env.ASL_WINDOWS; // raw Interval[] JSON; undefined = no spec
 }
 
 class ScanError extends Error {}
@@ -174,75 +168,20 @@ function summarize(db, asOfMs, windowsSpec) {
     if (bytes > MAX_STDOUT_BYTES) throw new ScanError('money result too large');
     chunks.push(row);
   }
-  // byWindow: SQL aggregation per (provider, label) over the exact interval
-  // [resetMs - lenMs, resetMs). Only providers/labels with >= 1 attributed
-  // entry are emitted; absent entirely when windowsSpec has no usable window.
-  const windows = [];
-  if (windowsSpec) {
-    for (const [providerKey, labels] of Object.entries(windowsSpec)) {
-      if (labels === null || typeof labels !== 'object' || Array.isArray(labels)) continue;
-      const rawProviders = Object.keys(PROVIDER_KEYS).filter((raw) => PROVIDER_KEYS[raw] === providerKey);
-      if (rawProviders.length === 0) continue;
-      for (const [label, window] of Object.entries(labels)) {
-        if (window === null || typeof window !== 'object'
-          || !Number.isFinite(window.resetMs) || !Number.isFinite(window.lenMs)
-          // The host filters len > 0 and resetMs > 0 in windowsEnv; the scanner is the last gate.
-          || window.resetMs <= 0 || window.lenMs <= 0) continue;
-        windows.push({ providerKey, label, rawProviders, startMs: window.resetMs - window.lenMs, resetMs: window.resetMs });
-      }
-    }
-  }
-  if (windows.length === 0) {
-    // A spec that parsed but yielded no usable window still reports byWindow:
-    // {} (usable input, zero matches); only an unparseable/wrong-shape spec
-    // is treated as absent and omits byWindow entirely.
-    if (windowsSpec) {
-      // Undo the pre-seeded tail so the replacement byWindow tail is
-      // cap-checked like every other segment (cf. 5918e97).
-      bytes -= tail.length;
-      const segment = '},"byWindow":{}}\n';
-      if (bytes + Buffer.byteLength(segment) > MAX_STDOUT_BYTES) throw new ScanError('money result too large');
-      chunks.push(segment);
-    } else {
-      chunks.push(tail);
-    }
+  // byWindow: raw-interval aggregation from ASL_WINDOWS (Interval[]).
+  if (windowsSpec === undefined) {
+    chunks.push(tail);
     return chunks.join('');
   }
-  const attributed = [];
-  for (const window of windows) {
-    const aggregate = windowAggregate(db, window);
-    if (aggregate) attributed.push({ ...window, aggregate });
+  const spend = intervalSpend(db, windowsSpec);
+  if (spend === undefined) {
+    chunks.push(tail);
+    return chunks.join('');
   }
-  // Undo the pre-seed; byWindow segments are counted as pushed.
   bytes -= tail.length;
-  const push = (segment) => {
-    const size = Buffer.byteLength(segment);
-    if (bytes + size > MAX_STDOUT_BYTES) throw new ScanError('money result too large');
-    bytes += size;
-    chunks.push(segment);
-  };
-  if (attributed.length === 0) {
-    // A usable spec was supplied but nothing matched: emit an empty byWindow.
-    push('},"byWindow":{}}\n');
-    return chunks.join('');
-  }
-  push('},"byWindow":{');
-  let currentKey;
-  let needLabelComma = false;
-  for (const { providerKey, label, resetMs, aggregate } of attributed) {
-    if (providerKey !== currentKey) {
-      if (currentKey !== undefined) push('},');
-      push(JSON.stringify(providerKey) + ':{');
-      currentKey = providerKey;
-      needLabelComma = false;
-    }
-    if (needLabelComma) push(',');
-    // resetMs is the scanned interval end: the host uses it to refuse
-    // attaching a stale bucket to a rolled-forward window of the same label.
-    push(JSON.stringify(label) + ':' + JSON.stringify({ usd: aggregate.usd, tokens: aggregate.tokens, resetMs }));
-    needLabelComma = true;
-  }
-  push('}}}\n');
+  const segment = '},"byWindow":' + JSON.stringify(spend) + '}\n';
+  if (bytes + Buffer.byteLength(segment) > MAX_STDOUT_BYTES) throw new ScanError('money result too large');
+  chunks.push(segment);
   return chunks.join('');
 }
 
@@ -254,6 +193,63 @@ function windowAggregate(db, { rawProviders, startMs, resetMs }) {
     WHERE provider IN (${placeholders}) AND stamp IS NOT NULL AND stamp >= ? AND stamp < ?
   `).get(...rawProviders, startMs, resetMs);
   return row.n > 0 ? checkedBucket(row.usd, row.tokens) : null;
+}
+
+// Raw-interval aggregation over ASL_WINDOWS Interval[]. Parses an ASL_WINDOWS Interval[] and aggregates entries by
+// actual provider strings — no allowlist, no remapping.
+export function intervalSpend(db, raw) {
+  let spec;
+  try {
+    if (typeof raw !== 'string') return undefined;
+    spec = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(spec)) return undefined;
+  const seen = new Set();
+  const handlesByProvider = new Map();
+  const deduped = [];
+  for (const member of spec) {
+    if (!member || typeof member !== 'object' || Array.isArray(member)) continue;
+    const { provider, handle, id, durationMs, resetMs } = member;
+    if (typeof provider !== 'string' || !provider
+      || typeof handle !== 'string' || !handle
+      || typeof id !== 'string' || !id
+      || !Number.isSafeInteger(durationMs) || durationMs <= 0
+      || !Number.isSafeInteger(resetMs) || resetMs <= 0) continue;
+    const key = JSON.stringify([provider, handle, id, durationMs, resetMs]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push({ provider, handle, id, durationMs, resetMs });
+  }
+  // Reject conflicting identities: same (provider, handle, id) with a
+  // different durationMs or resetMs. Distinct ids under one handle are
+  // normal (e.g. 5hrs + week windows for one account).
+  const identity = new Map();
+  for (const w of deduped) {
+    const identityKey = JSON.stringify([w.provider, w.handle, w.id]);
+    const previous = identity.get(identityKey);
+    if (previous && (previous.durationMs !== w.durationMs || previous.resetMs !== w.resetMs)) return [];
+    if (previous === undefined) identity.set(identityKey, w);
+  }
+  // Multiple handles per provider (after dedup) reject the whole spec.
+  for (const w of deduped) {
+    if (!handlesByProvider.has(w.provider)) handlesByProvider.set(w.provider, new Set());
+    handlesByProvider.get(w.provider).add(w.handle);
+  }
+  for (const handles of handlesByProvider.values()) {
+    if (handles.size > 1) return [];
+  }
+  const out = [];
+  for (const w of deduped) {
+    const aggregate = windowAggregate(db, {
+      rawProviders: [w.provider],
+      startMs: w.resetMs - w.durationMs,
+      resetMs: w.resetMs,
+    });
+    if (aggregate) out.push({ ...w, usd: aggregate.usd, tokens: aggregate.tokens });
+  }
+  return out;
 }
 
 async function scan(root, windowsSpec) {
@@ -303,12 +299,14 @@ async function scan(root, windowsSpec) {
   }
 }
 
-try {
-  const [, , root] = process.argv;
-  if (process.argv.length !== 3 || !isAbsolute(root)) throw new ScanError('expected absolute sessions directory');
-  process.stdout.write(await scan(resolve(root), parseWindowsSpec()));
-} catch (error) {
-  // Never forward paths, source lines, repo names or SQLite error text to Tern.
-  process.stderr.write(`${error instanceof ScanError ? error.message : 'money scan failed'}\n`);
-  process.exitCode = 1;
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  try {
+    const [, , root] = process.argv;
+    if (process.argv.length !== 3 || !isAbsolute(root)) throw new ScanError('expected absolute sessions directory');
+    process.stdout.write(await scan(resolve(root), parseWindowsSpec()));
+  } catch (error) {
+    // Never forward paths, source lines, repo names or SQLite error text to Tern.
+    process.stderr.write(`${error instanceof ScanError ? error.message : 'money scan failed'}\n`);
+    process.exitCode = 1;
+  }
 }

@@ -351,12 +351,12 @@ update §1–§2 in the same change:
       and session switch (re-register on `session_switch` if removed).
 - [ ] **kv landing test:** toggle Rotate Subs via the palette, verify
       `asl/config` in kv and `config.json` agree, then **restore** the
-      original setting. Never test with keys; `asl/keys` absence is the
-      known file-bridge justification, not a regression.
+      original setting. Never test with keys; no key files are read or written by the quota mirror.
 - [ ] **Checks:** `pnpm -C packages/omp-renderer typecheck` and
       `pnpm -C packages/omp-renderer test:run` green; confirm the pane
       `asl` stamp matches the renderer version actually installed
       (`~/.omp/plugins/node_modules`), not just the repo.
+- [ ] **Paired rollout (quota mirror):** install the matching npm version and restart all readers before `scripts/deploy-tern.sh "$ver"`; rollback reverses the order — prior Tern snapshot, then prior npm, restarting together.
 - [ ] **Tern snapshot deploy (post-release, after host install):** run
       `scripts/deploy-tern.sh <ver>` — cuts the frozen snapshot dir from the
       `v<ver>` tag (`git archive` → `agent-statusline-v<ver>`), verifies the

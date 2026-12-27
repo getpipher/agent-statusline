@@ -6,16 +6,15 @@
 -- refreshes chrome on every tick, and rotates the status bar one notch per
 -- tick (5 s cadence) through prayer · every money window (REPO pane-scoped
 -- to the focused pane's cwd; DAY/7DAY/30DAY global) · every quota window of
--- ALL providers with quota data (zai → GO → codex → pass, fixed order).
+-- ALL providers with quota data (discovered providers, frame order).
 -- Rotation is NOT gated by the focused pane's model: every active
 -- subscription with quota data participates, one notch per tick. Per-provider
 -- participation is set via the Rotate Subs palette command (config keys
 -- rotZai/rotOpen/rotCodex/rotStencil, default on); every provider additionally degrades
 -- to a one-line reason row while its snapshot is stale (6-min fetchedMs gate).
 local format = require("./lib/format")
-local windows = require("./lib/windows")
-local codex = require("./lib/quota_codex")
-local keysStore = require("./lib/keys")
+local groups = require("./lib/quota_groups")
+local quotaView = require("./lib/quota_view")
 local bridge = require("./lib/bridge")
 local moneyView = require("./lib/money_view")
 
@@ -24,27 +23,16 @@ type AslWindow = { label: string, usagePct: number, elapsedPct: number, paceOver
 -- ── prebuilt chrome pieces (written by timer callbacks, read by formatters)
 local segPrayer: any? = nil
 local segMoneyRest: { any } = tern.json.array({})
-local segZaiSlots: { any } = tern.json.array({})
-local segOpenSlots: { any } = tern.json.array({})
-local segCodexSlots: { any } = tern.json.array({})
-local segPassSlots: { any } = tern.json.array({})
+local segQuotaSlots: { any } = tern.json.array({})
 local widgetMoneyRest: { any } = tern.json.array({})
-local widgetZaiRows: { any } = tern.json.array({})
-local widgetOpenRows: { any } = tern.json.array({})
-local widgetCodexRows: { any } = tern.json.array({})
-local widgetPassRows: { any } = tern.json.array({})
 local widgetPrayerRow: any? = nil
-local widgetZaiBar: any? = nil -- { value, text }
-local widgetOpenBar: any? = nil
-local widgetCodexBar: any? = nil
-local widgetPassBar: any? = nil
+local widgetQuotaBar: any? = nil -- { value, text }
 local widgetDigest: string? = nil
 local visibleMoney: any = nil
 local snapshot: any = nil
 -- Per-provider rotation participation (Rotate Subs palette command, config
--- keys rotZai/rotOpen/rotCodex/rotStencil; nil/missing = on). Hydrated only in timer
--- callbacks and the palette command — formatters read it pure.
-local rotateCfg = { zai = true, opencode = true, codex = true, stencil = true }
+-- rotateSubs in the bridge config; nil/missing = on). Formatters read it pure.
+local rotateCfg: { [string]: boolean } = {}
 -- One widget-group entry per enabled provider with rows, fixed order
 -- zai → GO → codex → pass: the widget bar and rows index the SAME group so a single
 -- 5 s notch shows one provider's data in both the pill and the card.
@@ -55,70 +43,16 @@ local function enabled(p: string): boolean
 end
 
 -- Which candidate the status bar shows: advanced one notch per 5 s watcher
--- tick; the formatter indexes candidates[(rotIdx % #candidates) + 1].
-local rotIdx = 0
+-- tick; the formatter indexes candidates[(statusIdx % #candidates) + 1].
+
+local statusIdx = 0
+local currentTurnHandle: string? = nil
+local advanceWidget = false
 
 local EXPAND = "plugin.agent-statusline.expand"
 
 local function epochMs(): number
 	return os.time() * 1000
-end
-
--- Terminal and password-manager pastes can carry trailing spaces/newlines; a
--- dirty key stores fine but 401s at the usage API — trim before storing.
-local function trim(s: string): string
-	local t = s:match("^%s*(.-)%s*$")
-	return if t ~= nil then t else s
-end
-
--- Window length for a stored quota window (shared helper in lib/windows).
-local function windowLen(w: AslWindow): number
-	return windows.lenFor(w)
-end
-
--- Per-provider freshness ceiling for zai/GO (mirrors the omp renderer's
--- providerFresh): fetchedMs missing, zero, future, or older than 6 min is
--- stale — the host only stamps it on a successful fetch, so anything else
--- must not render frozen percentages as current.
-local QUOTA_MAX_AGE_MS = 6 * 60 * 1000
-local function quotaFresh(data: any, now: number): boolean
-	local fetched = if type(data) == "table" then data.fetchedMs else nil
-	return type(fetched) == "number" and fetched > 0 and fetched <= now and now - fetched <= QUOTA_MAX_AGE_MS
-end
-
--- Degraded (errored / stale) provider: ONE dim reason slot / card row instead
--- of frozen percentages. The host bumps updatedMs on error publishes too, so
--- no global stale chip ever fires for a dead poller — this is the only UI
--- signal that the provider is down. Prefers the host's recorded error, else
--- ages the last-good fetch. Bar stays nil (no % to show honestly).
-local function quotaDegraded(providerLabel: string, data: any, err: any, now: number): string
-	local fetched = if type(data) == "table" then data.fetchedMs else nil
-	if type(err) == "string" and err ~= "" then
-		return providerLabel .. " " .. err
-	end
-	if type(fetched) == "number" and fetched > 0 and fetched <= now then
-		return providerLabel .. " stale " .. tostring(math.floor((now - fetched) / 60000)) .. "m"
-	end
-	return providerLabel .. " no data"
-end
-
-local function degradedSlots(providerLabel: string, data: any, err: any, now: number): { any }
-	local slots: { any } = tern.json.array({})
-	slots[#slots + 1] = {
-		icon = "gauge",
-		text = quotaDegraded(providerLabel, data, err, now),
-		tone = "muted",
-		command = EXPAND,
-	}
-	return slots
-end
-
-local function degradedRow(providerLabel: string, data: any, err: any, now: number): { any }
-	return {
-		label = providerLabel,
-		text = quotaDegraded(providerLabel, data, err, now),
-		tone = "muted",
-	}
 end
 
 local function fmtMoney(usd: number): string
@@ -238,83 +172,14 @@ local function repoWindowFor(money: any, pane: any): any?
 	return global
 end
 
-local function windowRowsFrom(providerLabel: string, data: any, now: number): { any }
-	local rows: { any } = tern.json.array({})
-	if type(data) ~= "table" or type(data.windows) ~= "table" then
-		return rows
-	end
-	for _, w in data.windows do
-		if type(w) == "table" and type(w.usagePct) == "number" then
-			local len = windowLen(w)
-			rows[#rows + 1] = {
-				label = providerLabel .. " " .. w.label,
-				text = math.floor(w.usagePct + 0.5) .. "%/" .. math.floor((w.elapsedPct or 0) + 0.5) .. "%"
-					.. (if type(w.usd) == "number" then " · $" .. format.formatMoney(w.usd) .. (if type(w.tokens) == "number" then " " .. format.fmtTokens(w.tokens) else "") else "")
-					.. " ("
-					.. windows.paceText(len, w.usagePct, w.elapsedPct or 0)
-					.. " · "
-					.. format.formatReset(w.resetMs, now)
-					.. " · "
-					.. format.formatResetAbs(w.resetMs, now)
-					.. ")",
-				tone = windows.heat(w.usagePct, (w.paceOverSec or 0) > 0),
-			}
-		end
-	end
-	return rows
-end
-
-local function barFrom(data: any): any?
-	if type(data) ~= "table" or type(data.windows) ~= "table" then
-		return nil
-	end
-	local w = data.windows[1]
-	if type(w) ~= "table" or type(w.usagePct) ~= "number" then
-		return nil
-	end
-	return {
-		value = math.max(0, math.min(1, w.usagePct / 100)),
-		text = w.label .. " " .. math.floor(w.usagePct + 0.5) .. "%",
-	}
-end
-
--- `3h 22m over` → `3h over`; `30m under` stays one unit; `0m under` (on
--- pace) → "". Keeps quota pills inside the ~21-char ellipsis cap. Lua
--- patterns have no alternation, so the direction word is matched separately.
-local function compactPace(pace: string): string
-	local dir = pace:match(" (under)$") or pace:match(" (over)$")
-	local major = if dir ~= nil then pace:match("^(%S+) %S+ ") else nil
-	if dir ~= nil and major ~= nil then
-		return major .. " " .. dir
-	end
-	if pace:match("^0m ") then
-		return ""
-	end
-	return pace
-end
-
--- `3h 42m` → `3h`; `13m` stays. One duration unit keeps prayer pills ≤ cap.
-local function compactDur(dur: string): string
-	return (dur:match("^%S+")) or dur
-end
-
--- One status slot per quota window of a provider — 5hrs/7DAY(/MONTH) rotate
--- individually with their own pace + heat tone. Space separator (not ` · `)
--- and the short GO label keep the longest pill at the 21-char cap.
-local function quotaSlots(providerLabel: string, data: any): { any }
+local function quotaFrameSlots(frame: any): { any }
 	local slots: { any } = tern.json.array({})
-	if type(data) ~= "table" or type(data.windows) ~= "table" then
-		return slots
-	end
-	for _, w in data.windows do
-		if type(w) == "table" and type(w.usagePct) == "number" then
-			local len = windowLen(w)
-			local pace = compactPace(windows.paceText(len, w.usagePct, w.elapsedPct or 0))
+	for _, slot in ipairs(frame.slots or {}) do
+		if type(slot) == "table" then
 			slots[#slots + 1] = {
 				icon = "gauge",
-				text = providerLabel .. " " .. w.label .. " " .. math.floor(w.usagePct + 0.5) .. "%"
-					.. (if pace ~= "" then " " .. pace else ""),
-				tone = windows.heat(w.usagePct, (w.paceOverSec or 0) > 0),
+				text = (slot.name or groups.displayLabel(slot.provider or "")) .. " " .. (slot.label or "") .. (if type(slot.usage) == "number" then " " .. math.floor(slot.usage + 0.5) .. "%" else "") .. (if type(slot.reset) == "string" then " " .. slot.reset else ""),
+				tone = "ok",
 				command = EXPAND,
 			}
 		end
@@ -363,88 +228,37 @@ local function rebuild()
 	local errors = if type(snapshot.errors) == "table" then snapshot.errors else nil
 	rebuildMoneyDigest(now, errors and errors.money)
 
-	-- Disabled providers build EMPTY arrays/nil bar instead of being skipped,
-	-- so statusCandidates and quotaWidgetRows stay gate-free: empty inputs
-	-- simply contribute nothing. Every enabled provider keeps its freshness
-	-- gate (zai/GO: 6-minute fetchedMs ceiling; codex: its own 2 × poll
-	-- gate). An enabled provider that is errored/stale instead of fresh
-	-- contributes a ONE-LINE degraded slot/row (`zai no key`, `zai stale
-	-- 12m`) — never frozen percentages, and never silence: the host bumps
-	-- updatedMs on error publishes too, so no global stale chip can fire.
-	-- A provider with no data and no error contributes nothing (no lie).
-	if enabled("zai") and quotaFresh(snapshot.zai, now) then
-		segZaiSlots = quotaSlots("zai", snapshot.zai)
-		widgetZaiRows = windowRowsFrom("zai", snapshot.zai, now)
-		widgetZaiBar = barFrom(snapshot.zai)
-	elseif enabled("zai") and ((errors ~= nil and errors.zai ~= nil) or (type(snapshot.zai) == "table" and type(snapshot.zai.windows) == "table" and #snapshot.zai.windows > 0)) then
-		segZaiSlots = degradedSlots("zai", snapshot.zai, errors and errors.zai, now)
-		widgetZaiRows = tern.json.array({ degradedRow("zai", snapshot.zai, errors and errors.zai, now) })
-		widgetZaiBar = nil
-	else
-		segZaiSlots = tern.json.array({})
-		widgetZaiRows = tern.json.array({})
-		widgetZaiBar = nil
-	end
-	if enabled("opencode") and quotaFresh(snapshot.opencode, now) then
-		segOpenSlots = quotaSlots("GO", snapshot.opencode)
-		widgetOpenRows = windowRowsFrom("GO", snapshot.opencode, now)
-		widgetOpenBar = barFrom(snapshot.opencode)
-	elseif enabled("opencode") and ((errors ~= nil and errors.opencode ~= nil) or (type(snapshot.opencode) == "table" and type(snapshot.opencode.windows) == "table" and #snapshot.opencode.windows > 0)) then
-		segOpenSlots = degradedSlots("GO", snapshot.opencode, errors and errors.opencode, now)
-		widgetOpenRows = tern.json.array({ degradedRow("GO", snapshot.opencode, errors and errors.opencode, now) })
-		widgetOpenBar = nil
-	else
-		segOpenSlots = tern.json.array({})
-		widgetOpenRows = tern.json.array({})
-		widgetOpenBar = nil
-	end
-	if enabled("codex") and codex.fresh(snapshot.codex, now) then
-		segCodexSlots = quotaSlots("cx", snapshot.codex)
-		widgetCodexRows = windowRowsFrom("codex", snapshot.codex, now)
-		widgetCodexBar = barFrom(snapshot.codex)
-	elseif enabled("codex") and type(snapshot.codex) == "table" and type(snapshot.codex.windows) == "table" and #snapshot.codex.windows > 0 then
-		segCodexSlots = degradedSlots("cx", snapshot.codex, nil, now)
-		widgetCodexRows = tern.json.array({ degradedRow("codex", snapshot.codex, nil, now) })
-		widgetCodexBar = nil
-	else
-		segCodexSlots = tern.json.array({})
-		widgetCodexRows = tern.json.array({})
-		widgetCodexBar = nil
-	end
-
-	if enabled("stencil") and quotaFresh(snapshot.stencil, now) then
-		segPassSlots = quotaSlots("stencil", snapshot.stencil)
-		widgetPassRows = windowRowsFrom("stencil", snapshot.stencil, now)
-		widgetPassBar = barFrom(snapshot.stencil)
-	elseif enabled("stencil") and ((errors ~= nil and errors.stencil ~= nil) or (type(snapshot.stencil) == "table" and type(snapshot.stencil.windows) == "table" and #snapshot.stencil.windows > 0)) then
-		segPassSlots = degradedSlots("stencil", snapshot.stencil, errors and errors.stencil, now)
-		widgetPassRows = tern.json.array({ degradedRow("stencil", snapshot.stencil, errors and errors.stencil, now) })
-		widgetPassBar = nil
-	else
-		segPassSlots = tern.json.array({})
-		widgetPassRows = tern.json.array({})
-		widgetPassBar = nil
-	end
-
-	-- Rebuild widget groups in the fixed rotation order zai → GO → codex → pass;
-	-- providers with no rows contribute no group (nothing to show).
+	local cfg: any = bridge.readConfig()
+	local currentFrame: any = quotaView.frame(snapshot.quota, cfg, now)
+	segQuotaSlots = quotaFrameSlots(currentFrame)
+	-- Build one widget group per enabled turn (rotation advances by handle).
 	widgetGroups = tern.json.array({})
-	if #widgetZaiRows > 0 then
-		widgetGroups[#widgetGroups + 1] = { rows = widgetZaiRows, bar = widgetZaiBar }
+	for _, turn in ipairs(currentFrame.turns or {}) do
+			local rows: { any } = tern.json.array({})
+			for _, row in ipairs(turn.rows or {}) do
+				rows[#rows + 1] = { label = (turn.name or groups.displayLabel(turn.provider)) .. " " .. (row.label or ""), text = (if type(row.usage) == "number" then math.floor(row.usage + 0.5) .. "%" else "") .. (if type(row.reset) == "string" then " (" .. row.reset .. ")" else ""), tone = if type(row.heat) == "string" then row.heat else "muted" }
+			end
+			local bar: any? = nil
+			if type(turn.bar) == "table" then bar = { value = turn.bar.usagePct / 100, text = (turn.name or turn.provider) .. " " .. math.floor(turn.bar.usagePct + 0.5) .. "%" } end
+			widgetGroups[#widgetGroups + 1] = { rows = rows, bar = bar, handle = turn.handle }
 	end
-	if #widgetOpenRows > 0 then
-		widgetGroups[#widgetGroups + 1] = { rows = widgetOpenRows, bar = widgetOpenBar }
-	end
-	if #widgetCodexRows > 0 then
-		widgetGroups[#widgetGroups + 1] = { rows = widgetCodexRows, bar = widgetCodexBar }
-	end
-	if #widgetPassRows > 0 then
-		widgetGroups[#widgetGroups + 1] = { rows = widgetPassRows, bar = widgetPassBar }
+	local selected = quotaView.selectTurn(currentFrame.turns, currentTurnHandle, advanceWidget)
+	advanceWidget = false
+	if selected == nil then
+		widgetQuotaBar = nil
+		widgetGroups = tern.json.array({})
+		currentTurnHandle = nil
+	elseif selected ~= nil then
+		currentTurnHandle = selected.handle
+		widgetQuotaBar = if type(selected.bar) == "table" then { value = selected.bar.usagePct / 100, text = (selected.name or selected.provider) .. " " .. math.floor(selected.bar.usagePct + 0.5) .. "%" } else nil
+		for _, g in ipairs(widgetGroups) do
+			if g.handle == selected.handle then widgetGroups = tern.json.array({ g }) break end
+		end
 	end
 end
 
 -- Pure chrome digests shared by Tern's renderers and Debug. They read only
--- prebuilt upvalues and pure helpers: no kv, no agents:list, no rotIdx change.
+-- prebuilt upvalues and pure helpers: no kv, no agents:list, no cursor change.
 local function statusCandidates(pane: any?): { any }
 	local candidates: { any } = {}
 	if segPrayer then
@@ -457,16 +271,7 @@ local function statusCandidates(pane: any?): { any }
 	for _, s in segMoneyRest do
 		candidates[#candidates + 1] = s
 	end
-	for _, s in segZaiSlots do
-		candidates[#candidates + 1] = s
-	end
-	for _, s in segOpenSlots do
-		candidates[#candidates + 1] = s
-	end
-	for _, s in segCodexSlots do
-		candidates[#candidates + 1] = s
-	end
-	for _, s in segPassSlots do
+	for _, s in segQuotaSlots do
 		candidates[#candidates + 1] = s
 	end
 	return candidates
@@ -481,11 +286,10 @@ local function quotaWidgetRows(pane: any?): { any }
 	for _, r in widgetMoneyRest do
 		rows[#rows + 1] = r
 	end
-	-- Quota rows: ALL rows of the provider group the rotIdx notch points at —
+	-- Quota rows: ALL rows of the selected turn —
 	-- the same index quotaWidgetBar uses, so pill and card never split.
 	if #widgetGroups > 0 then
-		local g = widgetGroups[(rotIdx % #widgetGroups) + 1]
-		for _, r in (g :: any).rows do
+		for _, r in (widgetGroups[1] :: any).rows do
 			rows[#rows + 1] = r
 		end
 	end
@@ -494,7 +298,7 @@ local function quotaWidgetRows(pane: any?): { any }
 	end
 	rows[#rows + 1] = {
 		id = "refresh",
-		text = "Force quota/deen/money polls",
+		text = "Local reread (quota/deen/money)",
 		tone = "muted",
 		actions = tern.json.array({ { id = "refresh", label = "Refresh" } }),
 	}
@@ -502,24 +306,19 @@ local function quotaWidgetRows(pane: any?): { any }
 end
 
 local function quotaWidgetBar(_pane: any?): any?
-	-- Same index expression as quotaWidgetRows: bar and card always show the
-	-- same provider's group.
-	if #widgetGroups > 0 then
-		return widgetGroups[(rotIdx % #widgetGroups) + 1].bar
-	end
-	return nil
+	return widgetQuotaBar
 end
 
 -- ── formatters: compose per focused pane from upvalues (4 ms budget) ────
 -- ONE segment: candidates in fixed order (prayer · every money window ·
--- every quota window of all enabled providers), showing the rotIdx-th —
+-- every quota window of all enabled providers), showing the statusIdx-th —
 -- a 5 s rotating bar, one slot at a time, so nothing truncates.
 tern.chrome.status(function(pane)
 	local candidates = statusCandidates(pane)
 	if #candidates == 0 then
 		return nil
 	end
-	return { candidates[(rotIdx % #candidates) + 1] }
+	return { candidates[(statusIdx % #candidates) + 1] }
 end)
 
 tern.chrome.widget("quota", {
@@ -573,79 +372,10 @@ tern.command({
 	title = "Refresh",
 	run = function(cx)
 		if bridge.requestRefresh() then
-			cx:toast("info", "Refresh requested")
+			cx:toast("info", "Local reread requested — quotas re-read from omp reports, not re-fetched upstream")
 		else
 			cx:toast("error", "Refresh request failed — no channel landed")
 		end
-	end,
-})
-
--- Validate-before-persist for the OpenCode Go key (keysStore.persistValidated
--- owns the decision): a 401/403 probe keeps the previously stored key and
--- toasts the specific error; "ok"/"unreachable" persist. The merge base is
--- the fresher stored rung, not kv alone. persist/onBad receive the fetch
--- callback's fresh cx (tern.fetch passes one, tern.d.luau:3039); the
--- captured command cx is valid only during the call and must not be used
--- after the async gap, so the fallback below applies only to the
--- synchronous oc=="" path, which never leaves the call.
-local function persistValidated(cx: any, zai: string, oc: string, label: string, forcedSuffix: string)
-	local function persist(extra: any, freshCx: any?)
-		local useCx = freshCx or cx
-		local keys = keysStore.stored()
-		for k, v in extra do
-			keys[k] = v
-		end
-		local landed = keysStore.store(keys)
-		local refreshed = bridge.requestRefresh()
-		if landed then
-			useCx:toast("success", if refreshed then label .. forcedSuffix else label)
-		else
-			useCx:toast("error", "Key storage failed — no channel landed")
-		end
-		if not refreshed then
-			useCx:toast("error", "Refresh request failed — no channel landed")
-		end
-	end
-	keysStore.persistValidated(zai, oc, persist, function(freshCx: any?)
-		(freshCx or cx):toast("error", "OpenCode Go key rejected (401) — previous key kept")
-	end)
-end
-
-
-tern.command({
-	id = "set-keys",
-	title = "Set Keys",
-	run = function(cx)
-		cx:prompt({ placeholder = "z.ai API key (empty keeps current)" }):next(function(zaiKey, _err1, cx1)
-			cx1:prompt({ placeholder = "OpenCode Go key (empty to skip)" }):next(function(ocKey, _err2, cx2)
-				local zai = if type(zaiKey) == "string" then trim(zaiKey) else ""
-				local oc = if type(ocKey) == "string" then trim(ocKey) else ""
-				if zai == "" and oc == "" then
-					cx2:toast("info", "Cancelled — keys unchanged")
-					return
-				end
-				persistValidated(cx2, zai, oc, "Keys stored", " — quota polls forced")
-			end)
-		end)
-	end,
-})
-
-tern.command({
-	id = "set-oc-key",
-	title = "Set OpenCode Go Key",
-	run = function(cx)
-		cx:prompt({ placeholder = "OpenCode Go key" }):next(function(ocKey, _err, cx1)
-			if type(ocKey) ~= "string" then
-				cx1:toast("info", "Cancelled — key unchanged")
-				return
-			end
-			local key = trim(ocKey)
-			if key == "" then
-				cx1:toast("info", "Cancelled — key unchanged")
-				return
-			end
-			persistValidated(cx1, "", key, "OpenCode Go key stored", " — quota poll forced")
-		end)
 	end,
 })
 
@@ -653,7 +383,7 @@ tern.command({
 	id = "config",
 	title = "Config",
 	run = function(cx)
-		cx:prompt({ placeholder = "key (city, country, method, escalateMinutes, zaiPollMs, opencodePollMs)" }):next(function(key, _e1, cx1)
+		cx:prompt({ placeholder = "key (city, country, method, escalateMinutes)" }):next(function(key, _e1, cx1)
 			if type(key) ~= "string" or key == "" then
 				return
 			end
@@ -662,14 +392,17 @@ tern.command({
 					return
 				end
 				local cfg: any = bridge.readConfig()
-				if key == "escalateMinutes" or key == "zaiPollMs" or key == "opencodePollMs" then
+				if key == "escalateMinutes" then
 					cfg[key] = tonumber(value)
 					if cfg[key] == nil then
 						cx2:toast("error", key .. " needs a number")
 						return
 					end
-				else
+				elseif key == "city" or key == "country" or key == "method" then
 					cfg[key] = value
+				else
+					cx2:toast("error", "unknown config key")
+					return
 				end
 				local landed = bridge.storeConfig(cfg)
 				local refreshed = bridge.requestRefresh()
@@ -690,88 +423,39 @@ tern.command({
 	id = "rotate-subs",
 	title = "Rotate Subs",
 	run = function(cx)
-		local function state(b: boolean): string
-			return if b then "on" else "off"
-		end
-		-- Parse one on/off answer: non-string/"" keeps the current state;
-		-- anything beyond on/off (case-insensitive) is likely a typo, so the
-		-- caller toasts and aborts the whole chain rather than guessing.
-		local function parseToggle(value: any): (boolean?, boolean)
-			if type(value) ~= "string" or value == "" then
-				return nil, false
-			end
+		local ok, snap = pcall(tern.kv.get, "asl/snapshot")
+		local frame: any = if ok and type(snap) == "table" then quotaView.frame(snap.quota, bridge.readConfig(), epochMs()) else { choices = tern.json.array({}) }
+		local choices: { string } = {}
+		for _, c in ipairs(frame.choices or {}) do if type(c) == "string" then choices[#choices + 1] = c end end
+		if #choices == 0 then cx:toast("info", "No quota providers discovered yet") return end
+		local answers: { [string]: boolean } = {}
+		local function parseToggle(value: any): (boolean?, boolean, boolean)
+			if type(value) ~= "string" or value == "" then return nil, false, true end
 			local v = (value :: string):lower()
-			if v == "on" then
-				return true, false
-			elseif v == "off" then
-				return false, false
-			end
-			return nil, true
+			if v == "on" then return true, false, false end
+			if v == "off" then return false, false, false end
+			return nil, true, true
 		end
-		cx:prompt({ placeholder = "zai in rotation? on/off (now: " .. state(rotateCfg.zai) .. ")" }):next(function(z, _e1, cx1)
-			local zv, bad = parseToggle(z)
-			if bad then
-				cx1:toast("error", "zai needs on or off")
+		local function ask(idx: number, cxN: any)
+			if idx > #choices then
+				local cfg: any = bridge.readConfig()
+				local merged = quotaView.merge(cfg, answers)
+				local landed = bridge.storeConfig(merged)
+				if landed then cxN:toast("success", "Rotation updated") else cxN:toast("error", "Rotate storage failed — no channel landed") end
 				return
 			end
-			cx1:prompt({ placeholder = "GO in rotation? on/off (now: " .. state(rotateCfg.opencode) .. ")" }):next(function(o, _e2, cx2)
-				local ov, bad2 = parseToggle(o)
-				if bad2 then
-					cx2:toast("error", "GO needs on or off")
-					return
+			local provider = choices[idx]
+			cxN:prompt({ placeholder = groups.displayLabel(provider) .. " in rotation? on/off" }):next(function(value, _e, cxNext)
+				local v, bad, aborted = parseToggle(value)
+				if aborted then
+					if bad then cxNext:toast("error", groups.displayLabel(provider) .. " needs on or off") else cxNext:toast("info", "Cancelled — rotation unchanged") end
+					return -- abort chain without storing
 				end
-				cx2:prompt({ placeholder = "codex in rotation? on/off (now: " .. state(rotateCfg.codex) .. ")" }):next(function(c, _e3, cx3)
-					local cv, bad3 = parseToggle(c)
-					if bad3 then
-						cx3:toast("error", "codex needs on or off")
-						return
-					end
-					cx3:prompt({ placeholder = "stencil in rotation? on/off (now: " .. state(rotateCfg.stencil) .. ")" }):next(function(p, _e4, cx4)
-						local pv, bad4 = parseToggle(p)
-						if bad4 then
-							cx4:toast("error", "stencil needs on or off")
-							return
-						end
-						if zv ~= nil then
-							rotateCfg.zai = zv
-						end
-						if ov ~= nil then
-							rotateCfg.opencode = ov
-						end
-						if cv ~= nil then
-							rotateCfg.codex = cv
-						end
-						if pv ~= nil then
-							rotateCfg.stencil = pv
-						end
-						-- Merge the booleans into the flat config so the keys survive
-						-- other Config writes, then persist through the file bridge.
-						local cfg: any = bridge.readConfig()
-						cfg.rotZai = rotateCfg.zai
-						cfg.rotOpen = rotateCfg.opencode
-						cfg.rotCodex = rotateCfg.codex
-						cfg.rotStencil = rotateCfg.stencil
-						local landed = bridge.storeConfig(cfg)
-						rebuild()
-						tern.chrome.refresh()
-						local summary = "Rotation — zai "
-							.. state(rotateCfg.zai)
-							.. " · GO "
-							.. state(rotateCfg.opencode)
-							.. " · codex "
-							.. state(rotateCfg.codex)
-							.. " · stencil "
-							.. state(rotateCfg.stencil)
-						if landed then
-							cx4:toast("success", summary)
-						else
-							-- In-VM state is already applied above; only persistence failed.
-							cx4:toast("error", "Rotate storage failed — no channel landed")
-						end
-					end)
-				end)
+				answers[provider] = v
+				ask(idx + 1, cxNext)
 			end)
-		end)
+		end
+		ask(1, cx)
 	end,
 })
 
@@ -825,7 +509,7 @@ tern.command({
 		end
 		local showing: any = tern.json.null
 		if #candidates > 0 then
-			showing = tostring(candidates[(rotIdx % #candidates) + 1].text)
+			showing = tostring(candidates[(statusIdx % #candidates) + 1].text)
 		end
 		local rows = quotaWidgetRows(pane)
 		local rowTexts: { any } = tern.json.array({})
@@ -838,8 +522,9 @@ tern.command({
 		if bar ~= nil and type(bar.text) == "string" then
 			barText = bar.text
 		end
+		local safeSnap: any = if ok and type(snap) == "table" then { seq = snap.seq, updatedMs = snap.updatedMs, quota = snap.quota, deen = snap.deen, money = snap.money, errors = snap.errors, config = snap.config } else nil
 		local payload = tern.json.encode({
-			snapshot = if ok then snap else nil,
+			snapshot = safeSnap,
 			agents = agents,
 			chrome = {
 				focusedPane = if type(pane) == "table" and type(pane.pane) == "number" then pane.pane else tern.json.null,
@@ -856,31 +541,15 @@ tern.command({
 
 -- ── watcher (timer callbacks: roomy budgets) ────────────────────────────
 local function watcher(_cx: any?)
-	-- Hydrate per-provider toggles from the config bridge each tick: the
-	-- Rotate Subs palette (or any other writer) may flip them at any time.
-	-- nil/missing keeps the current value (default on); "off"/false disable.
-	local okC, cfg = pcall(bridge.readConfig)
-	if okC and type(cfg) == "table" then
-		local cfgKeys: { [string]: string } = { zai = "rotZai", opencode = "rotOpen", codex = "rotCodex", stencil = "rotStencil" }
-		for p, key in cfgKeys do
-			local v = cfg[key]
-			if v ~= nil then
-				rotateCfg[p] = if v == false or v == "off" then false else true
-			end
-		end
-	end
 	local ok, s = pcall(tern.kv.get, "asl/snapshot")
 	if ok and type(s) == "table" then
 		snapshot = s
 		rebuild()
 	elseif snapshot ~= nil then
-		-- Still age the ledger after a failed KV read.
-		local errors = if type(snapshot.errors) == "table" then snapshot.errors else nil
-		rebuildMoneyDigest(epochMs(), errors and errors.money)
+		rebuild() -- recheck deadlines in memory against retained snapshot
 	end
-	-- Rotate one notch per tick and re-render unconditionally: the bar shows
-	-- its next candidate every 5 s even when no snapshot data moved.
-	rotIdx += 1
+	statusIdx += 1
+	advanceWidget = true
 	tern.chrome.refresh()
 	tern.timer(5000, watcher)
 end
