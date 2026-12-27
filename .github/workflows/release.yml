@@ -56,6 +56,20 @@ jobs:
           if [ "$fail" -ne 0 ]; then exit 1; fi
           echo "::notice::tag $tag == package.json v$ver == plugin.toml $plugin_ver == host.luau PLUGIN_VERSION $host_ver (lockstep)"
 
+      # Issue #55: the version-triple guard above is self-consistent on a
+      # stale tag (e.g. v0.2.34 pinned TERN 1.0.4 while main was 1.0.5) and
+      # check-pins.sh pins-sync only checks within one commit. Fetch
+      # origin/main and fail before Publish when the tag's pins (canonical:
+      # packages/omp-renderer/src/pins.ts — pins-sync enforces its parity
+      # with VERSIONS.md §2) differ from main's. Read-only; fails closed
+      # when main's pins cannot be read. See scripts/check-pins-freshness.sh.
+      - name: Pins freshness vs main
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -u
+          git fetch --no-tags --depth 1 origin +refs/heads/main:refs/remotes/origin/main
+          bash scripts/check-pins-freshness.sh
+
       - uses: pnpm/action-setup@v4
 
       - uses: actions/setup-node@v4

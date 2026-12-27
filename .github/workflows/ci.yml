@@ -48,6 +48,9 @@ jobs:
       - name: check-pins harness tests
         run: bash test/check-pins.test.sh
 
+      - name: check-pins-freshness harness tests
+        run: bash test/check-pins-freshness.test.sh
+
       - name: deploy-tern harness tests
         run: bash test/deploy-tern.test.sh
 
