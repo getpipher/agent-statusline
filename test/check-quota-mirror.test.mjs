@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { evaluate } from '../scripts/check-quota-mirror.mjs';
+
+const BASE = 1800000000000;
+const XAI_IDS = ['xai-oauth:credits:1w', 'xai-oauth:product:grokbuild:1w', 'xai-oauth:product:grokchat:1w'];
+
+function trace(roster, mutate) {
+  const samples = Array.from({ length: 121 }, (_, i) => {
+    const mono = i * 15000, wall = BASE + mono;
+    const reports = roster.map((entry, s) => ({
+      provider: entry.provider, handle: `handle-${s}-${entry.slot}`,
+      fetchedAt: wall,
+      limits: entry.ids.map(id => ({ id, label: id, status: 'ok' })),
+    }));
+    return { wall, mono, inventory: { state: 'ok', complete: true, reports } };
+  });
+  if (mutate) mutate(samples);
+  return samples;
+}
+
+const FIVE = [
+  { provider: 'zai', slot: 1, ids: ['zai:5h', 'zai:7d'] },
+  { provider: 'opencode-go', slot: 1, ids: ['opencode-go:5h'] },
+  { provider: 'openai-codex', slot: 1, ids: ['openai-codex:5h'] },
+  { provider: 'xai-oauth', slot: 1, ids: XAI_IDS },
+  { provider: 'stencil', slot: 1, ids: ['stencil:5h'] },
+];
+
+test('no cache-defined roster', () => assert.equal(evaluate([], []), false));
+
+test('xAI product loss blocks an otherwise advancing trace', () => {
+  const roster = [{ provider: 'xai-oauth', slot: 1, ids: XAI_IDS }];
+  const samples = trace(roster);
+  assert.equal(evaluate(roster, samples), true);
+  samples[60].inventory.reports[0].limits.pop();
+  assert.equal(evaluate(roster, samples), false);
+});
+
+test('all five at 15s pass; shortened or gapped traces fail', () => {
+  const samples = trace(FIVE);
+  assert.equal(evaluate(FIVE, samples), true);
+  assert.equal(evaluate(FIVE, samples.slice(1)), false);
+  const gapped = trace(FIVE, s => { s.splice(60, 1); });
+  assert.equal(evaluate(FIVE, gapped), false);
+});
+
+test('tick 60 shifted by 1000ms passes, by 1001ms fails', () => {
+  const shifted = d => trace(FIVE, s => {
+    s[60].mono += d; s[60].wall += d;
+    for (const r of s[60].inventory.reports) r.fetchedAt += d;
+  });
+  assert.equal(evaluate(FIVE, shifted(1000)), true);
+  assert.equal(evaluate(FIVE, shifted(1001)), false);
+});
+
+test('age boundary 360000 passes, 360001 fails (initial and advance)', () => {
+  const roster = [{ provider: 'zai', slot: 1, ids: ['zai:5h'] }];
+  const initial = age => trace(roster, s => {
+    const f0 = s[0].wall - age;
+    s.forEach((x, i) => { x.inventory.reports[0].fetchedAt = f0 + i * 15000; });
+  });
+  assert.equal(evaluate(roster, initial(360000)), true);
+  assert.equal(evaluate(roster, initial(360001)), false);
+  const advance = gap => trace(roster, s => {
+    const f0 = s[0].wall - 350000;
+    s.forEach((x, i) => { x.inventory.reports[0].fetchedAt = i === 0 ? f0 : f0 + gap + (i - 1) * 15000; });
+  });
+  assert.equal(evaluate(roster, advance(360000)), true);
+  assert.equal(evaluate(roster, advance(360001)), false);
+});
+
+test('rejects frozen timestamps, missing edges, handle swaps, partial reads', () => {
+  const frozen = trace(FIVE, s => { s[60].mono = s[59].mono; s[60].wall = s[59].wall; });
+  assert.equal(evaluate(FIVE, frozen), false);
+  const missing = trace(FIVE, s => { s[60].inventory.reports = s[60].inventory.reports.slice(1); });
+  assert.equal(evaluate(FIVE, missing), false);
+  const swapped = trace(FIVE, s => { s[60].inventory.reports[0].handle = 'other-handle'; });
+  assert.equal(evaluate(FIVE, swapped), false);
+  const partial = trace(FIVE, s => { s[60].inventory.complete = false; });
+  assert.equal(evaluate(FIVE, partial), false);
+});
+
+test('rejects regressions, conflicts, future fetches, extra reports, bad rosters', () => {
+  const regression = trace(FIVE, s => {
+    s[60].inventory.reports[0].fetchedAt = s[0].wall - 1;
+  });
+  assert.equal(evaluate(FIVE, regression), false);
+  const conflict = trace(FIVE, s => {
+    s[60].inventory.reports.push({ provider: 'zai', handle: 'zzz', fetchedAt: s[60].wall, limits: [{ id: 'zai:5h', label: 'z', status: 'ok' }, { id: 'zai:7d', label: 'z', status: 'ok' }] });
+  });
+  assert.equal(evaluate(FIVE, conflict), false);
+  const future = trace(FIVE, s => { s[60].inventory.reports[0].fetchedAt = s[60].wall + 1; });
+  assert.equal(evaluate(FIVE, future), false);
+  assert.equal(evaluate([{ provider: 'zai', slot: 1, ids: [] }], trace([{ provider: 'zai', slot: 1, ids: [] }])), false);
+  assert.equal(evaluate(FIVE, 'nope'), false);
+});
+
+test('CLI rejects a roster missing the known five before opening the DB', () => {
+  const r = spawnSync(process.execPath, ['scripts/check-quota-mirror.mjs'], {
+    input: JSON.stringify([{ provider: 'zai', slot: 1, ids: ['zai:5h'] }]), encoding: 'utf8', cwd: new URL('..', import.meta.url).pathname,
+  });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout + r.stderr, /known five|roster/i);
+});

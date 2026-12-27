@@ -1,0 +1,126 @@
+#!/usr/bin/env node
+// Independent idle gate for the omp quota mirror. The roster is supplied
+// independently of the cache (see Task 2 brief); this gate never trusts the
+// cache to define what should exist. Samples are `{wall, mono, inventory}`
+// in ms, inventory shaped like scripts/quota-reports.mjs readReports output.
+// One in-memory random key is used for the whole live run.
+import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { readReports, resolveProfile } from './quota-reports.mjs';
+
+export const INTERVAL_MS = 15000;
+export const MIN_SPAN_MS = 1800000;
+export const MAX_LATE_MS = 1000;
+export const MAX_AGE_MS = 360000;
+export const XAI_IDS = ['xai-oauth:credits:1w', 'xai-oauth:product:grokbuild:1w', 'xai-oauth:product:grokchat:1w'];
+export const KNOWN_PROVIDERS = ['zai', 'opencode-go', 'openai-codex', 'xai-oauth', 'stencil'];
+
+function validRoster(roster) {
+  if (!Array.isArray(roster) || roster.length === 0) return false;
+  const seen = new Set();
+  for (const entry of roster) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
+    if (typeof entry.provider !== 'string' || entry.provider === '') return false;
+    if (!Number.isSafeInteger(entry.slot) || entry.slot <= 0) return false;
+    if (!Array.isArray(entry.ids) || entry.ids.length === 0) return false;
+    if (new Set(entry.ids).size !== entry.ids.length) return false;
+    if (!entry.ids.every(id => typeof id === 'string' && id !== '')) return false;
+    const k = `${entry.provider}\0${entry.slot}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+  }
+  return true;
+}
+
+export function knownFive(roster) {
+  if (!validRoster(roster)) return false;
+  const providers = new Set(roster.map(e => e.provider));
+  if (providers.size !== KNOWN_PROVIDERS.length || !KNOWN_PROVIDERS.every(p => providers.has(p))) return false;
+  const xai = roster.filter(e => e.provider === 'xai-oauth').flatMap(e => e.ids);
+  return XAI_IDS.every(id => xai.includes(id));
+}
+
+export function evaluate(roster, samples) {
+  if (!validRoster(roster) || !Array.isArray(samples)) return false;
+  if (samples.length < 121) return false;
+  const handles = new Map(); // entry key -> frozen handle
+  const lastFetched = new Map(); // entry key -> last fetchedAt
+  const startWall = samples[0]?.wall, startMono = samples[0]?.mono;
+  if (!Number.isSafeInteger(startWall) || !Number.isSafeInteger(startMono)) return false;
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    if (!s || typeof s !== 'object' || Array.isArray(s)) return false;
+    if (!Number.isSafeInteger(s.wall) || !Number.isSafeInteger(s.mono)) return false;
+    // Schedule from monotonic start; lateness only, never early/backfilled.
+    const expectedMono = startMono + i * INTERVAL_MS;
+    if (s.mono < expectedMono || s.mono - expectedMono > MAX_LATE_MS) return false;
+    if (Math.abs((s.wall - startWall) - (s.mono - startMono)) > MAX_LATE_MS) return false;
+    if (i > 0 && (s.wall <= samples[i - 1].wall || s.mono <= samples[i - 1].mono)) return false;
+    const inv = s.inventory;
+    if (!inv || typeof inv !== 'object' || Array.isArray(inv) || inv.state !== 'ok' || inv.complete !== true || !Array.isArray(inv.reports)) return false;
+    // Match newest complete copies only, bijectively, by exact limit-id set.
+    const used = new Set();
+    for (const entry of roster) {
+      const want = new Set(entry.ids);
+      const matches = inv.reports.map((r, idx) => ({ r, idx })).filter(({ r }) => r?.provider === entry.provider);
+      const exact = matches.filter(({ r }) => Array.isArray(r.limits) && r.limits.length === want.size
+        && r.limits.every(l => l && typeof l.id === 'string' && want.has(l.id)));
+      if (exact.length !== 1) return false;
+      const { r, idx } = exact[0];
+      if (used.has(idx)) return false;
+      used.add(idx);
+      if (typeof r.handle !== 'string' || r.handle === '' || !Number.isSafeInteger(r.fetchedAt)) return false;
+      const key = `${entry.provider}\0${entry.slot}`;
+      if (handles.has(key)) { if (handles.get(key) !== r.handle) return false; } else handles.set(key, r.handle);
+      if (r.fetchedAt > s.wall) return false;
+      if (s.wall - r.fetchedAt > MAX_AGE_MS) return false;
+      if (lastFetched.has(key)) {
+        const prev = lastFetched.get(key);
+        if (r.fetchedAt < prev) return false; // regression
+        if (r.fetchedAt > prev && r.fetchedAt - prev > MAX_AGE_MS) return false; // advancing gap
+      }
+      lastFetched.set(key, r.fetchedAt);
+    }
+    if (used.size !== inv.reports.length) return false; // extra reports
+  }
+  if (samples[samples.length - 1].mono - startMono < MIN_SPAN_MS) return false;
+  return true;
+}
+
+function metrics(samples) {
+  let maxAge = 0, maxGap = 0;
+  const seen = new Map();
+  for (const s of samples) for (const r of s.inventory.reports) {
+    maxAge = Math.max(maxAge, s.wall - r.fetchedAt);
+    const k = `${r.provider}\0${r.handle}`;
+    if (seen.has(k)) maxGap = Math.max(maxGap, Math.max(0, r.fetchedAt - seen.get(k)));
+    seen.set(k, r.fetchedAt);
+  }
+  return { samples: samples.length, maxAgeMs: maxAge, maxGapMs: maxGap };
+}
+
+if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+  let roster;
+  try { roster = JSON.parse(readFileSync(0, 'utf8')); } catch { roster = null; }
+  if (!knownFive(roster)) {
+    process.stderr.write('roster must contain the known five providers (incl. all three xAI IDs)\n');
+    process.exit(2);
+  }
+  const dbPath = resolveProfile(process.env);
+  const key = randomBytes(32); // one key, in memory only, whole run
+  const samples = [];
+  const startWall = Date.now(), startMono = process.hrtime.bigint();
+  const monoMs = () => Number(process.hrtime.bigint() - startMono) / 1e6;
+  function tick() {
+    samples.push({ wall: now, mono: Math.round(monoMs()), inventory: readReports(dbPath, key, now) });
+    if (samples.length >= 121 && monoMs() >= MIN_SPAN_MS) return finish();
+    setTimeout(tick, Math.max(0, samples.length * INTERVAL_MS - monoMs()));
+  }
+  function finish() {
+    const ok = evaluate(roster, samples);
+    const out = { ok, coverage: Object.fromEntries(roster.map(e => [e.provider, e.ids])), ...metrics(samples) };
+    process.stdout.write(`${JSON.stringify(out)}\n`);
+    process.exit(ok ? 0 : 1);
+  }
+  tick();
+}
