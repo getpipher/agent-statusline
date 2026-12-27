@@ -16,6 +16,8 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 
 **Status 2026-12-27: 0.2.36 RELEASED — first OIDC trusted-publishing publish (provenance-signed); `repository` field added to `packages/omp-renderer/package.json` (`5c13f89`, fixes E422 provenance validation on first tag attempt `52124008057`); lockstep bump only, no re-pin; pins stay omp 19.8.14 / Tern 1.0.5. Release run 52124249117 passed on the tagged commit (tag guard ✓, Publish ✓); npm 0.2.36 resolved with `dist.attestations` provenance present.**
 
+**Status 2026-12-27: 0.2.37 RELEASED — hide-`ok` quota status fix (PR #59, `d4af662`) rides this tag; lockstep bump only, no re-pin; pins stay omp 19.8.14 / Tern 1.0.5. Release run 52132960482 passed on the tagged commit (tag guard ✓, pins freshness ✓, Publish ✓); npm 0.2.37 resolved with `dist.attestations` provenance present.**
+
 **Status 2026-12-27: re-pinned — Tern 1.0.4 → 1.0.5 (verdict COMPATIBLE, defs regen; omp unchanged 19.8.14; no release version change; see §3).**
 
 **Status 2026-12-25: 0.2.29 — rename omp pass display label to "stencil" + round quota percents to whole percents. (0.2.28 shipped the label rename only; its render.ts windowSeg printed raw fractional percents.) Pins unchanged (omp 19.8.14 / Tern 1.0.4).**
