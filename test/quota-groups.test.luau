@@ -182,4 +182,24 @@ local rt2 = Q.reconcile(rt1,{state="ok",complete=false,reports={{provider="zai",
 assert(#rt2.quota.groups == 0 and rt2._retired["zai\0dead"] == true and rt2.unsafeThrough["zai"] == t)
 local rt3 = Q.reconcile(rt2,{state="ok",complete=false,reports={{provider="zai",handle="dead",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}}}},t)
 assert(#rt3.quota.groups == 0)
+-- same-timestamp ambiguity -> complete recovery restores limits, advances cutoff
+local a1 = Q.reconcile(nil,{state="ok",complete=true,reports={
+  {provider="zai",handle="keep",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}},
+  {provider="zai",handle="drop",fetchedAt=t,limits={{id="zai:credits:1w",label="W",status="ok",resetMs=t+500}}},
+}},t)
+local a2 = Q.reconcile(a1,{state="ok",complete=false,reports={{provider="zai",handle="keep",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}}}},t)
+local drop = nil
+for _, g in ipairs(a2.quota.groups) do if g.handle == "drop" then drop = g end end
+assert(drop ~= nil and drop.availability == "ambiguous" and #drop.limits == 0)
+local a3 = Q.reconcile(a2,{state="ok",complete=true,reports={{provider="zai",handle="drop",fetchedAt=t,limits={{id="zai:credits:1w",label="W",status="ok",resetMs=t+500}}}},},t)
+local restored = nil
+for _, g in ipairs(a3.quota.groups) do if g.handle == "drop" then restored = g end end
+assert(restored ~= nil and restored.availability == "fresh" and #restored.limits == 1 and restored.limits[1].label == "7DAY")
+assert(a3.unsafeThrough["zai"] == t)
+-- empty-partial: no groups published, quarantine preserved for later verified recovery
+local e1 = Q.reconcile(nil,{state="ok",complete=true,reports={{provider="zai",handle="h",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}}}},t)
+local e2 = Q.reconcile(e1,{state="ok",complete=false,reports={}},t)
+assert(#e2.quota.groups == 1 and e2.quota.groups[1].availability == "ambiguous" and #e2.quota.groups[1].limits == 0 and e2._ambiguous["zai\0h"] == true and e2._rawLimits["zai\0h"] ~= nil)
+local e3 = Q.reconcile(e2,{state="ok",complete=true,reports={{provider="zai",handle="h",fetchedAt=t,limits={{id="zai:credits:5h",label="D",status="ok",resetMs=t+500}}}}},t)
+assert(#e3.quota.groups == 1 and e3.quota.groups[1].availability == "fresh" and #e3.quota.groups[1].limits == 1)
 print("quota-groups: ok")

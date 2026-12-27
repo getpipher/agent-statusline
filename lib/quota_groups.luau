@@ -101,10 +101,13 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 		st._ordinals = deepCopyTbl(previous._ordinals) or {}
 		st._retired = deepCopyTbl(previous._retired) or {}
 		st._quarantined = deepCopyTbl(previous._quarantined) or {}
+		st._ambiguous = deepCopyTbl(previous._ambiguous) or {}
+		st._rawLimits = deepCopyTbl(previous._rawLimits) or {}
 		st._seen = deepCopyTbl(previous._seen) or {}
 	else
 		st.unsafeThrough, st._misses, st._ordinals = {}, {}, {}
 		st._retired, st._quarantined, st._seen = {}, {}, {}
+		st._ambiguous, st._rawLimits = {}, {}
 	end
 	local function ageAvail(fetchedAt: number): string
 		local age = nowMs - fetchedAt
@@ -182,10 +185,11 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 			if g ~= nil then
 				matched[key] = true
 				st._misses[key] = nil
-				if st._quarantined[key] then
+				if st._quarantined[key] or st._ambiguous[key] then
 					g.availability = "ambiguous"
 				elseif rep.fetchedAt > g.fetchedAt then
 					g.limits = sortedViews(rep.provider, rep.limits); g.fetchedAt = rep.fetchedAt
+					st._ambiguous[key] = nil; st._rawLimits[key] = nil
 					g.availability = ageAvail(rep.fetchedAt)
 				elseif rep.fetchedAt == g.fetchedAt and normViewed(rep.provider, rep.limits, nowMs) ~= normViewed(rep.provider, g.limits, nowMs) then
 					st._quarantined[key] = true
@@ -199,9 +203,9 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 				if not st._seen[rep.provider][rep.handle] then st._seen[rep.provider][rep.handle] = true end
 				if #(rep.limits or {}) > 0 then
 					local wasRetired = st._retired[key] ~= nil
-					local wasQuarantined = st._quarantined[key] ~= nil
+					local wasQuarantined = st._quarantined[key] ~= nil or st._ambiguous[key] ~= nil
 					if wasRetired or wasQuarantined then
-						st._retired[key] = nil; st._quarantined[key] = nil
+						st._retired[key] = nil; st._quarantined[key] = nil; st._ambiguous[key] = nil; st._rawLimits[key] = nil
 						markUnsafe(rep.provider)
 					end
 					local ng = { provider = rep.provider, handle = rep.handle, fetchedAt = rep.fetchedAt, limits = sortedViews(rep.provider, rep.limits), availability = ageAvail(rep.fetchedAt) }
@@ -211,20 +215,20 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 			end
 		end
 		if #groups == 0 then
-			for k in pairs(st._quarantined) do st._quarantined[k] = nil end
-			return { quota = { revision = 2, state = "unavailable", groups = {} }, unsafeThrough = st.unsafeThrough, _misses = st._misses, _ordinals = st._ordinals, _retired = st._retired, _quarantined = st._quarantined, _seen = st._seen }
+			return { quota = { revision = 2, state = "unavailable", groups = {} }, unsafeThrough = st.unsafeThrough, _misses = st._misses, _ordinals = st._ordinals, _retired = st._retired, _quarantined = st._quarantined, _seen = st._seen, _ambiguous = st._ambiguous, _rawLimits = st._rawLimits }
 		end
 		for _, g in ipairs(groups) do
 			local key = g.provider .. "\0" .. g.handle
 			if not matched[key] then
-				st._quarantined[key] = true
+				st._rawLimits[key] = deepCopyTbl(g.limits)
+				st._ambiguous[key] = true
 				g.availability = "ambiguous"; g.limits = {}
 				markUnsafe(g.provider)
 			end
 		end
 		st._misses = {}
 		groups = finalize(groups)
-		return { quota = { revision = 2, state = "ok", groups = groups }, unsafeThrough = st.unsafeThrough, _misses = st._misses, _ordinals = st._ordinals, _retired = st._retired, _quarantined = st._quarantined, _seen = st._seen }
+		return { quota = { revision = 2, state = "ok", groups = groups }, unsafeThrough = st.unsafeThrough, _misses = st._misses, _ordinals = st._ordinals, _retired = st._retired, _quarantined = st._quarantined, _seen = st._seen, _ambiguous = st._ambiguous, _rawLimits = st._rawLimits }
 	end
 
 	if envelope.state ~= "ok" then
@@ -233,7 +237,7 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 			if g.availability ~= "ambiguous" then g.limits = g.limits end
 		end
 		st._misses = {}
-		return { quota = { revision = 2, state = envelope.state, groups = groups }, unsafeThrough = st.unsafeThrough, _misses = st._misses, _ordinals = st._ordinals, _retired = st._retired, _quarantined = st._quarantined, _seen = st._seen }
+		return { quota = { revision = 2, state = envelope.state, groups = groups }, unsafeThrough = st.unsafeThrough, _misses = st._misses, _ordinals = st._ordinals, _retired = st._retired, _quarantined = st._quarantined, _seen = st._seen, _ambiguous = st._ambiguous, _rawLimits = st._rawLimits }
 	end
 
 	-- complete, ok
@@ -252,7 +256,24 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 					st._misses[key] = nil
 					present[key] = true
 				elseif rep.fetchedAt == existing.fetchedAt then
-					if normViewed(rep.provider, rep.limits, nowMs) ~= normViewed(rep.provider, existing.limits, nowMs) then
+					if st._ambiguous[key] then
+						local stored = st._rawLimits[key]
+						local nl = {}
+						for _, l in ipairs(rep.limits or {}) do local v = M.view(l, nowMs) if v then nl[#nl + 1] = v end end
+						table.sort(nl, function(a, b) local ra, rb = limitRank(rep.provider, a.id), limitRank(rep.provider, b.id) if ra ~= rb then return ra < rb end return a.id < b.id end)
+						local matches = stored ~= nil and normViewed(rep.provider, nl, nowMs) == normViewed(rep.provider, stored, nowMs)
+						st._ambiguous[key] = nil; st._rawLimits[key] = nil
+						if matches then
+							existing.limits = nl
+							existing.availability = ageAvail(existing.fetchedAt)
+							markUnsafe(rep.provider)
+						else
+							st._quarantined[key] = true
+							existing.availability = "ambiguous"; existing.limits = {}
+							markUnsafe(rep.provider)
+						end
+						st._misses[key] = nil; present[key] = true
+					elseif normViewed(rep.provider, rep.limits, nowMs) ~= normViewed(rep.provider, existing.limits, nowMs) then
 						st._quarantined[key] = true
 						existing.availability = "ambiguous"
 						existing.limits = {}
@@ -277,10 +298,11 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 						existing._drop = true
 					else
 						local wasQuarantined = st._quarantined[key] ~= nil
-						st._quarantined[key] = nil
+						local wasAmbiguous = st._ambiguous[key] ~= nil
+						st._quarantined[key] = nil; st._ambiguous[key] = nil; st._rawLimits[key] = nil
 						st._retired[key] = nil
 						st._misses[key] = nil
-						if wasQuarantined then markUnsafe(rep.provider) end
+						if wasQuarantined or wasAmbiguous then markUnsafe(rep.provider) end
 					local nl = {}
 					for _, l in ipairs(rep.limits or {}) do
 						local v = M.view(l, nowMs)
@@ -322,8 +344,8 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 						return a.id < b.id
 					end)
 					local wasRetired = st._retired[key] ~= nil
-					local wasQuarantined = st._quarantined[key] ~= nil
-					st._quarantined[key] = nil
+					local wasQuarantined = st._quarantined[key] ~= nil or st._ambiguous[key] ~= nil
+					st._quarantined[key] = nil; st._ambiguous[key] = nil; st._rawLimits[key] = nil
 					if wasRetired or wasQuarantined then
 						st._retired[key] = nil
 						markUnsafe(rep.provider)
@@ -365,7 +387,7 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 			-- retired by newer empty report
 		elseif present[key] then
 			kept[#kept + 1] = g
-		elseif st._quarantined[key] then
+		elseif st._quarantined[key] or st._ambiguous[key] then
 			st._misses[key] = (st._misses[key] or 0) + 1
 			if st._misses[key] >= 2 then
 				st._retired[key] = true
@@ -390,7 +412,7 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 	groups = kept
 
 	groups = finalize(groups)
-	return { quota = { revision = 2, state = "ok", groups = groups }, unsafeThrough = st.unsafeThrough, _misses = st._misses, _ordinals = st._ordinals, _retired = st._retired, _quarantined = st._quarantined, _seen = st._seen }
+	return { quota = { revision = 2, state = "ok", groups = groups }, unsafeThrough = st.unsafeThrough, _misses = st._misses, _ordinals = st._ordinals, _retired = st._retired, _quarantined = st._quarantined, _seen = st._seen, _ambiguous = st._ambiguous, _rawLimits = st._rawLimits }
 end
 
 return M
