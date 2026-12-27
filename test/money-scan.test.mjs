@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import { intervalSpend } from '../scripts/money-scan.mjs';
 
 const worker = fileURLToPath(new URL('../scripts/money-scan.mjs', import.meta.url));
 const mib = 1024 * 1024;
@@ -393,4 +395,17 @@ test('no ASL_WINDOWS still emits valid output without byWindow', (t) => {
   const ledger = result(run(root));
   assert.equal(ledger.byWindow, undefined);
   assert.deepEqual(ledger.day, bucket(2, 20));
+});
+
+test('raw newcomer includes start but excludes reset', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(`CREATE TABLE entries(provider,stamp,usd,tokens);
+      INSERT INTO entries VALUES ('new',10,1,10),('new',20,3,30),('other',12,9,90)`);
+    const w = {provider:'new',handle:'a',id:'week',durationMs:10,resetMs:20};
+    assert.deepEqual(intervalSpend(db, JSON.stringify([w,w])), [{...w,usd:1,tokens:10}]);
+    assert.deepEqual(intervalSpend(db,'[]'), []);
+    assert.deepEqual(intervalSpend(db, JSON.stringify([w,{...w,handle:'b'}])), []);
+    assert.equal(intervalSpend(db,'{'), undefined);
+  } finally { db.close(); }
 });

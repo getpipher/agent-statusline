@@ -2,6 +2,7 @@
 import { constants } from 'node:fs';
 import { open, opendir, stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const HOUR_MS = 3_600_000;
 const MAX_STDOUT_BYTES = 1024 * 1024; // Protocol limit, including the trailing newline.
@@ -256,6 +257,70 @@ function windowAggregate(db, { rawProviders, startMs, resetMs }) {
   return row.n > 0 ? checkedBucket(row.usd, row.tokens) : null;
 }
 
+// Raw-interval aggregation, staged separately from the running CLI (Task 8
+// wires it in). Parses an ASL_WINDOWS Interval[] and aggregates entries by
+// actual provider strings — no allowlist, no remapping.
+export function intervalSpend(db, raw) {
+  let spec;
+  try {
+    if (typeof raw !== 'string') return undefined;
+    spec = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(spec)) return undefined;
+  const seen = new Set();
+  const handlesByProvider = new Map();
+  const deduped = [];
+  for (const member of spec) {
+    if (!member || typeof member !== 'object' || Array.isArray(member)) continue;
+    const { provider, handle, id, durationMs, resetMs } = member;
+    if (typeof provider !== 'string' || !provider
+      || typeof handle !== 'string' || !handle
+      || typeof id !== 'string' || !id
+      || !Number.isSafeInteger(durationMs) || durationMs <= 0
+      || !Number.isSafeInteger(resetMs) || resetMs <= 0) continue;
+    const key = JSON.stringify([provider, handle, id, durationMs, resetMs]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push({ provider, handle, id, durationMs, resetMs });
+  }
+  // Reject conflicting identities: same (provider,id,resetMs) with different
+  // durationMs, or same (provider,handle) with different id/resetMs/durationMs.
+  const identity = new Map();
+  for (const w of deduped) {
+    const identityKey = JSON.stringify([w.provider, w.id, w.resetMs]);
+    const previous = identity.get(identityKey);
+    if (previous && previous.durationMs !== w.durationMs) return [];
+    if (previous === undefined) identity.set(identityKey, w);
+  }
+  const handleIdentity = new Map();
+  for (const w of deduped) {
+    const handleKey = JSON.stringify([w.provider, w.handle]);
+    const previous = handleIdentity.get(handleKey);
+    if (previous && (previous.id !== w.id || previous.resetMs !== w.resetMs || previous.durationMs !== w.durationMs)) return [];
+    if (previous === undefined) handleIdentity.set(handleKey, w);
+  }
+  // Multiple handles per provider (after dedup) reject the whole spec.
+  for (const w of deduped) {
+    if (!handlesByProvider.has(w.provider)) handlesByProvider.set(w.provider, new Set());
+    handlesByProvider.get(w.provider).add(w.handle);
+  }
+  for (const handles of handlesByProvider.values()) {
+    if (handles.size > 1) return [];
+  }
+  const out = [];
+  for (const w of deduped) {
+    const aggregate = windowAggregate(db, {
+      rawProviders: [w.provider],
+      startMs: w.resetMs - w.durationMs,
+      resetMs: w.resetMs,
+    });
+    if (aggregate) out.push({ ...w, usd: aggregate.usd, tokens: aggregate.tokens });
+  }
+  return out;
+}
+
 async function scan(root, windowsSpec) {
   if (!(await stat(root)).isDirectory()) throw new ScanError('invalid sessions directory');
   const { DatabaseSync } = await import('node:sqlite');
@@ -303,12 +368,14 @@ async function scan(root, windowsSpec) {
   }
 }
 
-try {
-  const [, , root] = process.argv;
-  if (process.argv.length !== 3 || !isAbsolute(root)) throw new ScanError('expected absolute sessions directory');
-  process.stdout.write(await scan(resolve(root), parseWindowsSpec()));
-} catch (error) {
-  // Never forward paths, source lines, repo names or SQLite error text to Tern.
-  process.stderr.write(`${error instanceof ScanError ? error.message : 'money scan failed'}\n`);
-  process.exitCode = 1;
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  try {
+    const [, , root] = process.argv;
+    if (process.argv.length !== 3 || !isAbsolute(root)) throw new ScanError('expected absolute sessions directory');
+    process.stdout.write(await scan(resolve(root), parseWindowsSpec()));
+  } catch (error) {
+    // Never forward paths, source lines, repo names or SQLite error text to Tern.
+    process.stderr.write(`${error instanceof ScanError ? error.message : 'money scan failed'}\n`);
+    process.exitCode = 1;
+  }
 }
