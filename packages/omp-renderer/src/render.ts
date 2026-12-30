@@ -405,7 +405,11 @@ function limitSeg(theme: SlTheme, l: AslQuotaLimit, now: number, provider?: stri
       const elapsed = 100 * (now - (l.resetMs! - effectiveDurationMs!)) / effectiveDurationMs!;
       pace = paceFromOverSec(effectiveDurationMs! * (l.usagePct! - elapsed) / 100_000);
       if (estimated) pace = { text: `~${pace.text}`, token: "dim" };
-      parts.push(theme.fg(heat(l.usagePct!), `${label} ${usage}/${estimated ? `~${Math.round(elapsed)}%` : `${Math.round(elapsed)}%`}`));
+      if (estimated) {
+        parts.push(theme.fg(heat(l.usagePct!), `${label} ${usage}`), theme.fg("dim", `/~${Math.round(elapsed)}%`));
+      } else {
+        parts.push(theme.fg(heat(l.usagePct!), `${label} ${usage}/${Math.round(elapsed)}%`));
+      }
     } else {
       parts.push(theme.fg(heat(l.usagePct!), `${label} ${usage}`));
     }

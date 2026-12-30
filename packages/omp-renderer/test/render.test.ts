@@ -850,10 +850,12 @@ test("mirror: GO MONTH marks only estimated elapsed and pace, never unlocks spen
 
 test("mirror: estimated over-pace stays neutral; only actual usage drives heat", () => {
   const row = goMonthRow({ id: "opencode-go:monthly", usagePct: 55 }, theme);
-  assert.ok(row.includes(acc("MONTH 55%/~55%")));
+  assert.ok(row.includes(acc("MONTH 55%") + dim("/~55%")));
   assert.ok(row.includes(dim("~1h 12m over")));
   assert.doesNotMatch(row, /\$|100\.0K/);
-  assert.ok(goMonthRow({ usagePct: 70 }, theme).includes(warn("MONTH 70%/~55%")));
+  const row70 = goMonthRow({ usagePct: 70 }, theme);
+  assert.ok(row70.includes(warn("MONTH 70%") + dim("/~55%")));
+  assert.ok(row70.includes(dim("~4d 16h over")));
 });
 
 test("mirror: GO MONTH clamps the previous UTC date across short months and year rollover", () => {
