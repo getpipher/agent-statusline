@@ -8,8 +8,8 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 
 | Surface | Version | Source of truth | How it ships |
 |---|---|---|---|
-| omp renderer (`asl` in omp pane) | **0.2.38** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
-| Tern plugin (`asl` in Tern panel) | **0.2.38** | `plugin.toml:4` + `host.luau:145` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
+| omp renderer (`asl` in omp pane) | **0.2.39** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
+| Tern plugin (`asl` in Tern panel) | **0.2.39** | `plugin.toml:4` + `host.luau:145` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
 | Repo root package | 0.1.0 (dead) | `package.json` (`"private"`) | Never published; ignore |
 
 
@@ -19,6 +19,8 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 **Status 2026-12-27: 0.2.37 RELEASED — hide-`ok` quota status fix (PR #59, `d4af662`) rides this tag; lockstep bump only, no re-pin; pins stay omp 19.8.14 / Tern 1.0.5. Release run 52132960482 passed on the tagged commit (tag guard ✓, pins freshness ✓, Publish ✓); npm 0.2.37 resolved with `dist.attestations` provenance present.**
 
 **Status 2026-12-27: 0.2.38 RELEASED — hide-`degraded` fix (PR #60, merge `d3eff7a`) rides this tag; lockstep bump only, no re-pin; pins stay omp 19.8.14 / Tern 1.0.5. Release run 52135880036 passed on the tagged commit (tag guard ✓, pins freshness ✓, Publish ✓); npm 0.2.38 resolved with `dist.attestations` provenance present.**
+
+**Status 2026-12-30: 0.2.39 — re-pin omp 19.8.14 → 19.9.0 and Tern 1.0.5 → 1.0.7 (both verdicts COMPATIBLE, zero code changes; see §3); lockstep bump 0.2.38 → 0.2.39. Pending tag/release — see §4.**
 
 **Status 2026-12-27: re-pinned — Tern 1.0.4 → 1.0.5 (verdict COMPATIBLE, defs regen; omp unchanged 19.8.14; no release version change; see §3).**
 
@@ -266,15 +268,15 @@ Where each `asl X.Y.Z` stamp comes from:
 
 | Host | Last verified/pinned | Last audited | Verdict |
 |---|---|---|---|
-| omp | 19.2.1 at last release (probe-verified 2026-11-28, `7e23ace`); 19.6.1 pins updated at `src/theme-inputs.ts:3,6` and `src/render.ts:29-45` (2026-12-15); 19.7.0 re-pin only (2026-12-16) — provenance comments in `src/theme-inputs.ts`, `src/render.ts`, `src/index.ts` updated — `test/theme-inputs.test.ts:4,28` remains intentionally 19.2.1-faithful compatibility characterization, not re-pinned; 19.7.1 re-pin only (2026-12-17); 19.8.0 re-pin only (2026-12-18); 19.8.2 re-pin only (2026-12-18); 19.8.4 re-pin only (2026-12-20); 19.8.6 re-pin only (2026-12-20); 19.8.9 re-pin only (2026-12-22); 19.8.10 re-pin only (2026-12-23); 19.8.12 re-pin only (2026-12-24); 19.8.14 re-pin only (2026-12-25) | **19.8.14 (audited 2026-12-25; binary census on 19.8.12 vs 19.8.14 binaries; see §3)** | Compatible; re-pin only, zero code changes (see §3) |
-| Tern | `tern.d.luau` previously generated 2026-11-19 (`c457f1f`) | **1.0.5 (`84aa050`), audited 2026-12-27; 1.0.4 (`9f6b5a5`) audited 2026-12-25; 1.0.3 (`8055aad`) audited 2026-12-24; `tern plugin types` regen 173,326 bytes (sha256 `a110e87d…`, 3,549 lines) vs committed 1.0.4 defs 170,006 bytes (`6cf74087…`, 3,500 lines): diff 57 additions / 8 deletions, all widenings/comments only; all used APIs present; prior 1.0.4 regen was byte-identical to 1.0.3 defs (170,006 bytes, `6cf74087…`, 3,500 lines); prior 1.0.2 audit 2026-12-23** | Compatible; re-pin only (see §3) |
+| omp | 19.2.1 at last release (probe-verified 2026-11-28, `7e23ace`); 19.6.1 pins updated at `src/theme-inputs.ts:3,6` and `src/render.ts:29-45` (2026-12-15); 19.7.0 re-pin only (2026-12-16) — provenance comments in `src/theme-inputs.ts`, `src/render.ts`, `src/index.ts` updated — `test/theme-inputs.test.ts:4,28` remains intentionally 19.2.1-faithful compatibility characterization, not re-pinned; 19.7.1 re-pin only (2026-12-17); 19.8.0 re-pin only (2026-12-18); 19.8.2 re-pin only (2026-12-18); 19.8.4 re-pin only (2026-12-20); 19.8.6 re-pin only (2026-12-20); 19.8.9 re-pin only (2026-12-22); 19.8.10 re-pin only (2026-12-23); 19.8.12 re-pin only (2026-12-24); 19.8.14 re-pin only (2026-12-25); 19.9.0 re-pin only (2026-12-30) | **19.9.0 (audited 2026-12-30; binary census on 19.8.14 vs 19.9.0; see §3)** — prior: 19.8.14 (audited 2026-12-25; binary census on 19.8.12 vs 19.8.14 binaries; see §3)** | Compatible; re-pin only, zero code changes (see §3) |
+| Tern | `tern.d.luau` previously generated 2026-11-19 (`c457f1f`) | **1.0.7 (`e66a2e0`), audited 2026-12-30; 1.0.5 (`84aa050`), audited 2026-12-27; 1.0.4 (`9f6b5a5`) audited 2026-12-25; 1.0.3 (`8055aad`) audited 2026-12-24; `tern plugin types` regen 173,326 bytes (sha256 `a110e87d…`, 3,549 lines) vs committed 1.0.4 defs 170,006 bytes (`6cf74087…`, 3,500 lines): diff 57 additions / 8 deletions, all widenings/comments only; all used APIs present; prior 1.0.4 regen was byte-identical to 1.0.3 defs (170,006 bytes, `6cf74087…`, 3,500 lines); prior 1.0.2 audit 2026-12-23** | Compatible; re-pin only (see §3) |
 
 Machine-readable pins (consumed by `scripts/check-pins.sh` — exactly one
 `omp_pin=` / `tern_pin=` line each; keep in sync with the table above):
 
 ```text
-omp_pin=19.8.14
-tern_pin=1.0.5
+omp_pin=19.9.0
+tern_pin=1.0.7
 ```
 
 These pins are mirrored in `packages/omp-renderer/src/pins.ts` (`OMP_PIN` /
@@ -325,6 +327,9 @@ tern plugin types diff   # or regenerate and `git diff tern.d.luau`
 
 | omp 19.8.12 → 19.8.14 (2026-12-25) | Compatible; zero code changes. Span exactly v19.8.13 + v19.8.14, no canary. 19.8.13 only compat-adjacent item is the pi-tui ctx.ui.custom caret fix (#23804); breakings are the pi-utils import relocation and eval hasError→isError. 19.8.14 is Nix flake only. Binary resolved by content at `~/Library/Application Support/Tern/omp/versions/19.8.14`; census 19.8.12 vs 19.8.14: setWidget 19/19, belowEditor 7/7, session_start 10/10, session_switch 9/9, getSessionName 41/41, getCwd 201/201, onEntryAppended 5/5. Theme probe PASS on 19.8.14: ctx.ui.theme keys [dark, depth, italics, json, name, symbols] (name=titanium), fg("text") uncolorized, fg("info") throws Unknown theme color, Object.keys(sessionManager)=[onEntryAppended], getSessionName/getCwd prototype-non-enumerable. | No action: zero code changes. |
 | Tern 1.0.4 → 1.0.5 (2026-12-27) | Compatible; re-pin + regenerated defs. `tern --version` → 1.0.5 (`84aa050`); single intervening release v1.0.4 → v1.0.5, release notes API-clean. Regenerated `tern.d.luau` 173,326 bytes (sha256 `a110e87d…3a7`, 3,549 lines) vs committed 1.0.4 defs 170,006 bytes (sha256 `6cf74087…d6d`, 3,500 lines): diff 57 additions / 8 deletions, all widenings/comments only; all used APIs present. | Re-pin only: `tern.d.luau` regen; no code changes. |
+
+| omp 19.8.14 → 19.9.0 (2026-12-30) | Compatible; zero code changes, span audited release-by-release (v19.8.15/v19.8.16/v19.9.0, no compat-surface changes in release bodies). Binary census 19.8.14→19.9.0: setWidget 19/19, belowEditor 7/7, session_start 10/11, session_switch 9/9, getSessionName 41/41, getCwd 201/213, onEntryAppended 5/5; theme probe matches known-good. | Re-pin only; `OMP_PIN` / `omp_pin=` moved to 19.9.0, render stamp fixtures re-pinned (deliberate-drift fixtures keep stale stamps). |
+| Tern 1.0.5 → 1.0.7 (2026-12-30) | Compatible; re-pin + regenerated defs. `tern --version` → 1.0.7 (`e66a2e0`); span v1.0.6/v1.0.7. Regenerated `tern.d.luau` 173,593 bytes (sha256 `19340351…`, 3,551 lines) vs committed 1.0.5 defs 173,326 bytes (sha256 `a110e87d…`, 3,549 lines): diff 6 insertions / 4 deletions, all comment-only; all used APIs present. | Re-pin only: `tern.d.luau` regen; no code changes. |
 
 ## 4. Future-update procedure
 
