@@ -20,7 +20,7 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 
 **Status 2026-12-27: 0.2.38 RELEASED — hide-`degraded` fix (PR #60, merge `d3eff7a`) rides this tag; lockstep bump only, no re-pin; pins stay omp 19.8.14 / Tern 1.0.5. Release run 52135880036 passed on the tagged commit (tag guard ✓, pins freshness ✓, Publish ✓); npm 0.2.38 resolved with `dist.attestations` provenance present.**
 
-**Status 2026-12-30: 0.2.39 — re-pin omp 19.8.14 → 19.9.0 and Tern 1.0.5 → 1.0.7 (both verdicts COMPATIBLE, zero code changes; see §3); lockstep bump 0.2.38 → 0.2.39. Pending tag/release — see §4.**
+**Status 2026-12-30: 0.2.39 RELEASED — signed annotated tag `v0.2.39` (tag object `f8bf167`) on merge `7294b224` (PR #61), lockstep bump with re-pin: omp 19.8.14 → 19.9.0 and Tern 1.0.5 → 1.0.7 (both verdicts COMPATIBLE, zero code changes — see §3). Release run 52683343018 passed on the tagged commit; npm `0.2.39` resolved and the tarball returned HTTP 200. Live install verified: `omp plugin install @getpipher/agent-statusline@0.2.39 --force` + `omp plugin doctor` 4 ok / 0 warnings / 0 errors at v0.2.39. Tern plugin linked to the exact tag archive (`agent-statusline-0.2.39`, Ready); `check-pins.sh` all OK (tern_snapshot 0.2.39). Live-proof legs (isolated tmux sockets, fresh `--session-dir`): baseline `omp 19.9.0 · asl 0.2.39` with zero `pins drift` rows; mismatch leg rendered `tern 0.0.0-wrong` + `⚠ pins drift: tern 0.0.0-wrong ≠ 1.0.7 — VERSIONS.md §4`, drift expired by ~83 s while the stamp persisted; at-pin leg `tern 1.0.7` with zero `pins drift` rows after ≥75 s.**
 
 **Status 2026-12-27: re-pinned — Tern 1.0.4 → 1.0.5 (verdict COMPATIBLE, defs regen; omp unchanged 19.8.14; no release version change; see §3).**
 
