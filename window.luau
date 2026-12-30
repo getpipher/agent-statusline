@@ -13,6 +13,7 @@
 -- rotZai/rotOpen/rotCodex/rotStencil, default on); every provider additionally degrades
 -- to a one-line reason row while its snapshot is stale (6-min fetchedMs gate).
 local format = require("./lib/format")
+local deenView = require("./lib/deen_view")
 local groups = require("./lib/quota_groups")
 local quotaView = require("./lib/quota_view")
 local bridge = require("./lib/bridge")
@@ -192,38 +193,41 @@ local function rebuild()
 	if snapshot == nil then
 		return
 	end
-	local d = snapshot.deen
+	local d = deenView.state(snapshot, now)
 
 	segPrayer = nil
-	if type(d) == "table" and type(d.nextPrayer) == "table" then
+	widgetPrayerRow = nil
+	if d.nextPrayer then
 		local np = d.nextPrayer
 		local timeStr = ""
 		if type(d.prayers) == "table" then
 			for _, p in d.prayers do
-				if p.name == np.name then
+				if type(p) == "table" and p.name == np.name and type(p.time) == "string" then
 					timeStr = p.time
 					break
 				end
 			end
 		end
-		local remainingSec = math.max(0, (np.inSec or 0) - math.floor((now - (d.computedAtMs or snapshot.updatedMs or now)) / 1000))
+		local suffix = if d.marker then " · " .. d.marker else ""
+		local tone = if d.marker then "warn" else "ok"
 		segPrayer = {
 			icon = "clock",
 			text = np.name
 				.. (if timeStr ~= "" then " " .. timeStr else "")
 				.. " ("
-				.. compactDur(format.formatReset(now + remainingSec * 1000, now))
-				.. ")",
-			tone = "ok",
+				.. string.gsub(d.countdown, " ", "")
+				.. ")" .. suffix,
+			tone = tone,
 			command = EXPAND,
 		}
 		widgetPrayerRow = {
 			label = "next",
-			text = np.name .. " (" .. format.formatReset(now + remainingSec * 1000, now) .. ")",
-			tone = "ok",
+			text = np.name .. " (" .. d.countdown .. ")" .. suffix,
+			tone = tone,
 		}
-	else
-		widgetPrayerRow = nil
+	elseif d.marker then
+		segPrayer = { icon = "clock", text = d.marker, tone = "warn", command = EXPAND }
+		widgetPrayerRow = { label = "status", text = d.marker, tone = "warn" }
 	end
 	local errors = if type(snapshot.errors) == "table" then snapshot.errors else nil
 	rebuildMoneyDigest(now, errors and errors.money)

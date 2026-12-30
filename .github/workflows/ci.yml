@@ -68,3 +68,5 @@ jobs:
           luau test/money-view.test.luau
           luau test/quota-groups.test.luau
           luau test/quota-view.test.luau
+          luau test/deen.test.luau
+          luau test/deen-view.test.luau

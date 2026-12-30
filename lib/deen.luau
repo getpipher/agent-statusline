@@ -11,7 +11,7 @@
 --     gregorian = "19 Nov 2026",           -- format.formatGregorian(nowEpochMs)
 --     prayers = {                          -- exactly five, omp display order
 --       { name = "Fajr", time = "04:12", past = false },  -- time "HH:MM" city wall clock;
---       { name = "Dhuhr", ... }, { name = "Asr", ... },   -- past = minutesUntil <= 0
+--       { name = "Dhuhr", ... }, { name = "Asr", ... },   -- past = secondsUntil <= 0
 --       { name = "Maghrib", ... }, { name = "Isha", ... },-- (covers omp's past + adhan ✓ states)
 --     },
 --     nextPrayer = { name = "Asr", inSec = 4213 },  -- never nil: after Isha it is
@@ -39,8 +39,8 @@
 -- today's hijri and retries at most every 5 min; before Maghrib it is today's.
 --
 -- CADENCE: the next timer fires at the next interesting boundary — the next
--- prayer's state flip (one minute before its wall time, where minutesUntil hits
--- 0), local midnight (cache-key day roll), a pending Maghrib rollover retry
+-- prayer's final 59 seconds, its wall time, local midnight (cache-key day
+-- roll), a pending Maghrib rollover retry
 -- (≤ 5 min), or a pending manual refresh (2 s) — capped at 15 min so config
 -- city changes apply promptly. Failures retry after 5 min. Fetch timeouts 5 s.
 --
@@ -375,57 +375,37 @@ end
 
 -- --- patch assembly (time.ts computeSchedule + assignment patch shape) ---
 
--- omp display grammar: past/adhan dim ✓ (past = minutesUntil <= 0), next green
--- countdown, upcoming plain. Exactly one entry is in state "next" (computeSchedule
--- rewrites Fajr with +1440 minutes once all five are past → tomorrow's Fajr).
+-- Past and adhan both show a dim check. The first strictly future prayer
+-- carries the countdown; after Isha that is tomorrow's Fajr.
 local function buildPatch(data: any, city: string, hijri: string, now: number): any
-	local nowSec = math.floor(now / 1000)
-	local nowMin = wallSeconds(now) / 60
+	local fajrSec = 0
 	local wallSec = wallSeconds(now)
-
-	local entries: any = {}
-	for i = 1, #PRAYER_NAMES do
-		entries[i] = { name = PRAYER_NAMES[i], wallMin = parseWallMin(data.prayers[PRAYER_NAMES[i]]) }
-	end
-
-	-- First prayer strictly in the future (floor(wallMin − nowMin) > 0).
-	local nextIdx: number? = nil
-	for i = 1, #entries do
-		local e: any = entries[i]
-		e.minutesUntil = math.floor(e.wallMin - nowMin)
-		if e.minutesUntil > 0 and nextIdx == nil then
-			nextIdx = i
-		end
-	end
-	local allPast = nextIdx == nil
 
 	local prayers: any = {}
 	local nextPrayer: any = nil
-	for i = 1, #entries do
-		local e: any = entries[i]
-		local mu = e.minutesUntil
-		if allPast and i == 1 then
-			mu += 1440 -- Fajr carries tomorrow's countdown; wall time stays today's
+	for i, name in PRAYER_NAMES do
+		local time = data.prayers[name]
+		local inSec = parseWallMin(time) * 60 - wallSec
+		if i == 1 then
+			fajrSec = inSec
 		end
+		-- Preserve the original adhan band (minute offsets 0 through -9).
 		local state: string
-		if mu <= 0 and mu > -10 then
+		if inSec > 0 then
+			state = if nextPrayer == nil then "next" else "upcoming"
+		elseif inSec >= -9 * 60 then
 			state = "adhan"
-		elseif mu <= 0 then
-			state = "past"
-		elseif i == (if allPast then 1 else nextIdx) then
-			state = "next"
 		else
-			state = "upcoming"
+			state = "past"
 		end
-		prayers[i] = { name = e.name, time = data.prayers[e.name], past = mu <= 0 }
+		prayers[i] = { name = name, time = time, past = state == "past" or state == "adhan" }
 		if state == "next" then
-			-- Whole seconds until the prayer's wall minute; tomorrow's Fajr adds a day.
-			local inSec = e.wallMin * 60 - wallSec
-			if allPast and i == 1 then
-				inSec += 86400
-			end
-			nextPrayer = { name = e.name, inSec = inSec }
+			nextPrayer = { name = name, inSec = inSec }
 		end
+	end
+	if nextPrayer == nil then
+		prayers[1].past = false
+		nextPrayer = { name = PRAYER_NAMES[1], inSec = fajrSec + 86400 }
 	end
 
 	return {
@@ -438,19 +418,18 @@ local function buildPatch(data: any, city: string, hijri: string, now: number): 
 	}
 end
 
--- Next interesting boundary: the next prayer's state flip lands inSec − 59 s
--- from now (minutesUntil hits 0 one minute before the wall time); midnight rolls
--- the cache-key date; an unresolved Maghrib rollover retries ≤ every 5 min.
+-- Refresh once at 59 seconds remaining, then wake at the wall time itself.
+-- Midnight and unresolved Maghrib rollover retries may win either race.
 local function nextDelay(patch: any, data: any, tomorrow: any, now: number): number
 	local delay = MAX_WAIT_MS
 	local np = patch.nextPrayer
 	if type(np) == "table" and type(np.inSec) == "number" then
-		delay = math.min(delay, math.max(1000, (np.inSec - 59) * 1000))
+		local wakeSec = if np.inSec > 59 then np.inSec - 59 else np.inSec
+		delay = math.min(delay, math.max(1000, wakeSec * 1000))
 	end
-	local nowSec = math.floor(now / 1000)
-	local d = os.date("*t", nowSec)
-	local nextMid = os.time({ year = d.year, month = d.month, day = d.day + 1, hour = 0, min = 0, sec = 0 })
-	delay = math.min(delay, math.max(1000, (nextMid - nowSec) * 1000 + 1000))
+	-- Use the same local clock as the cache key, without converting a date
+	-- table back to epoch time. Recompute at least every 15 min for clock shifts.
+	delay = math.min(delay, (86400 - wallSeconds(now) + 1) * 1000)
 	if wallMinutes(now) >= parseWallMin(data.prayers.Maghrib) and type(tomorrow) ~= "string" then
 		delay = math.min(delay, math.max(1000, lastHijriAttempt + HIJRI_RETRY_MS - now))
 	end

@@ -9,6 +9,7 @@
 local quotaPoll = require("./lib/quota_poll")
 local quotaGroups = require("./lib/quota_groups")
 local deen = require("./lib/deen")
+local deenView = require("./lib/deen_view")
 local money = require("./lib/money")
 local moneyView = require("./lib/money_view")
 local format = require("./lib/format")
@@ -185,25 +186,26 @@ end
 
 local ui = tern.ui
 
-local function panelInfoHeader(snap: any, now: number): any
+local function panelInfoHeader(d: any, now: number): any
 	local spans: { any } = { ui.span(format.formatWeekday(now) .. " " .. format.formatClock(now), "strong") }
-	local d = snap.deen
-	if type(d) == "table" and type(d.hijri) == "string" then
+	if type(d.hijri) == "string" then
 		spans[#spans + 1] = " · "
 		spans[#spans + 1] = ui.span(d.hijri, "")
-		if type(d.gregorian) == "string" then
-			spans[#spans + 1] = ui.span(" (" .. d.gregorian .. ")", "dim")
-		end
 	end
-	if type(d) == "table" and type(d.city) == "string" then
+	if d.gregorian then
+		spans[#spans + 1] = ui.span(" (" .. d.gregorian .. ")", "dim")
+	end
+	if type(d.city) == "string" then
 		spans[#spans + 1] = ui.span(" · " .. d.city, "muted")
+	end
+	if d.marker then
+		spans[#spans + 1] = ui.span(" · " .. d.marker, "warning")
 	end
 	return ui.text(spans)
 end
 
-local function panelPrayers(snap: any, now: number): any
-	local d = snap.deen
-	if type(d) ~= "table" or type(d.prayers) ~= "table" then
+local function panelPrayers(d: any): any
+	if type(d.prayers) ~= "table" then
 		return nil
 	end
 	local items: { any } = {}
@@ -212,15 +214,15 @@ local function panelPrayers(snap: any, now: number): any
 			return nil
 		end
 		local value: any
-		if p.past == true then
+		local isNext = d.nextPrayer and d.nextPrayer.name == p.name
+		if isNext then
+			value = { ui.span(p.time, "success"), ui.span(" (" .. d.countdown .. ")", "success") }
+		elseif p.past == true then
 			value = { ui.span(p.time, "dim"), ui.span(" ✓", "dim") }
-		elseif type(d.nextPrayer) == "table" and d.nextPrayer.name == p.name then
-			local remainingSec = math.max(0, (d.nextPrayer.inSec or 0) - math.floor((now - (snap.updatedMs or now)) / 1000))
-			value = { ui.span(p.time, "success"), ui.span(" (" .. format.formatReset(now + remainingSec * 1000, now) .. ")", "success") }
 		else
 			value = { ui.span(p.time, "") }
 		end
-		items[#items + 1] = { { ui.span(p.name, if p.past == true then "dim" else "") }, value }
+		items[#items + 1] = { { ui.span(p.name, if not isNext and p.past == true then "dim" else "") }, value }
 	end
 	return ui.card({ ui.span("Prayers", "strong") }, { ui.kv(items) })
 end
@@ -343,8 +345,9 @@ local panelDef = {
 		if type(snap) ~= "table" then
 			return { main = ui.col({ ui.text({ ui.span("waiting for first snapshot…", "muted") }) }) }
 		end
-		local parts: { any } = { panelInfoHeader(snap, now) }
-		local prayers = panelPrayers(snap, now)
+		local d = deenView.state(snap, now)
+		local parts: { any } = { panelInfoHeader(d, now) }
+		local prayers = panelPrayers(d)
 		if prayers then parts[#parts + 1] = prayers end
 		local moneyCard = panelMoney(snap, now)
 		if moneyCard then parts[#parts + 1] = moneyCard end

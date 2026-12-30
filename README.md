@@ -47,6 +47,8 @@ Data is read-only side effects of your own machine and accounts:
   estimate. Estimates never affect warnings, bars or Cost.
 - **Deen** — prayer times + Hijri date from Aladhan for your city,
   cached per city-day.
+  Prayer data for a different local day is shown as `prayers stale` until
+  refreshed, and the next prayer only switches at its actual time.
 
 ## Keys
 
