@@ -8,8 +8,8 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 
 | Surface | Version | Source of truth | How it ships |
 |---|---|---|---|
-| omp renderer (`asl` in omp pane) | **0.2.39** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
-| Tern plugin (`asl` in Tern panel) | **0.2.39** | `plugin.toml:4` + `host.luau:145` (`PLUGIN_VERSION`) | Loaded live from repo; **not** in the npm tarball |
+| omp renderer (`asl` in omp pane) | **0.2.40** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
+| Tern plugin (`asl` in Tern panel) | **0.2.40** | `plugin.toml:4` + `host.luau` (`PLUGIN_VERSION`) | Frozen tagged snapshot — `scripts/deploy-tern.sh` cuts `agent-statusline-<ver>` from the `v<ver>` tag; **not** in the npm tarball |
 | Repo root package | 0.1.0 (dead) | `package.json` (`"private"`) | Never published; ignore |
 
 
@@ -19,6 +19,8 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 **Status 2026-12-27: 0.2.37 RELEASED — hide-`ok` quota status fix (PR #59, `d4af662`) rides this tag; lockstep bump only, no re-pin; pins stay omp 19.8.14 / Tern 1.0.5. Release run 52132960482 passed on the tagged commit (tag guard ✓, pins freshness ✓, Publish ✓); npm 0.2.37 resolved with `dist.attestations` provenance present.**
 
 **Status 2026-12-27: 0.2.38 RELEASED — hide-`degraded` fix (PR #60, merge `d3eff7a`) rides this tag; lockstep bump only, no re-pin; pins stay omp 19.8.14 / Tern 1.0.5. Release run 52135880036 passed on the tagged commit (tag guard ✓, pins freshness ✓, Publish ✓); npm 0.2.38 resolved with `dist.attestations` provenance present.**
+
+**Status 2026-12-30: 0.2.40 PREPARED — NOT yet released; lockstep bump only, no re-pin; pins stay omp 19.9.0 / Tern 1.0.7. PR #64 (merge `ca87f36`, #62/#63) fixes Tern grouped-quota pace precision — unrounded elapsed percentage for pace, signed gap for heat (incl. 31-day rounding case). PR #66 (merge `1428f4d`, #65) adds estimated GO MONTH pace in omp and Tern: reset-only intervals estimate the start one UTC calendar month earlier, clamped at month end, marked with `~`, preferring supplied durations; estimates stay out of warnings, bars, and spend. No tag, publish, or deploy yet — to be flipped to RELEASED with receipt on ship.**
 
 **Status 2026-12-30: 0.2.39 RELEASED — signed annotated tag `v0.2.39` (tag object `f8bf167`) on merge `7294b224` (PR #61), lockstep bump with re-pin: omp 19.8.14 → 19.9.0 and Tern 1.0.5 → 1.0.7 (both verdicts COMPATIBLE, zero code changes — see §3). Release run 52683343018 passed on the tagged commit; npm `0.2.39` resolved and the tarball returned HTTP 200. Live install verified: `omp plugin install @getpipher/agent-statusline@0.2.39 --force` + `omp plugin doctor` 4 ok / 0 warnings / 0 errors at v0.2.39. Tern plugin linked to the exact tag archive (`agent-statusline-0.2.39`, Ready); `check-pins.sh` all OK (tern_snapshot 0.2.39). Live-proof legs (isolated tmux sockets, fresh `--session-dir`): baseline `omp 19.9.0 · asl 0.2.39` with zero `pins drift` rows; mismatch leg rendered `tern 0.0.0-wrong` + `⚠ pins drift: tern 0.0.0-wrong ≠ 1.0.7 — VERSIONS.md §4`, drift expired by ~83 s while the stamp persisted; at-pin leg `tern 1.0.7` with zero `pins drift` rows after ≥75 s.**
 
@@ -340,7 +342,7 @@ update §1–§2 in the same change:
       per below and update pins (machine-readable block in §2).
 - [ ] **Version numbers (lockstep):** bump ALL THREE version surfaces plus this
       file in ONE commit: renderer `packages/omp-renderer/package.json:3`,
-      `plugin.toml:4`, and `host.luau:129` `PLUGIN_VERSION`, then tag `vX.Y.Z`.
+      `plugin.toml:4`, and `host.luau` `PLUGIN_VERSION`, then tag `vX.Y.Z`.
       The `release.yml` tag guard fails the release if tag != any surface, so
       drift cannot ship silently (adopted 2026-12-15, replacing the earlier
       pending/sync-by-comment state).
