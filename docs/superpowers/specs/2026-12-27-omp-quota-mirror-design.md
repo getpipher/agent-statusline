@@ -92,6 +92,8 @@ Generate Rotate Subs choices from discovery; a provider toggle covers all its li
 
 Show usage from a valid fraction; otherwise show meaningful safe status only. Reset alone permits countdown and local reset time. Elapsed %, pace and interval spend require a real start and end; derive start only from a supplied positive duration and reset. Never infer duration from `1w`, `MONTH` or a display alias. Omit missing segments, not zero placeholders.
 
+**Display-only exception:** For grouped `opencode-go` monthly limits with usage, a future reset and no supplied duration, estimate the start one UTC calendar month before reset (preserve time through milliseconds; clamp the day to month end). Only within `[start, reset)` may omp and Tern show `~` before each estimated elapsed percentage and pace. A positive supplied duration always wins. Never store the estimate or use it for spend, warnings, heat, bars, the compact pill or legacy rows.
+
 Refresh requests a local reread, **not** an upstream fetch; say so in the palette and panel. Preserve existing money/prayer refresh and unrelated Config settings. Remove quota key prompts and direct polling knobs at cutover; ignore obsolete settings without reading, migrating or deleting stored secrets. Subscription management stays in omp.
 
 If omp safely exposes a slower or disabled refresh setting, show a visible cadence warning in the panel. Never infer settings from observed gaps or require config or secret reads. When the setting is unknown, report freshness by actual source age alone.

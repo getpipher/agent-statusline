@@ -70,22 +70,67 @@ local noPace = { revision = 2, state = "ok", groups = {{ provider = "zai", handl
 local npf = v.frame(noPace, {}, 1000)
 assert(#npf.turns == 1 and npf.turns[1].rows[1].usage == 42 and npf.turns[1].rows[1].heat == nil and npf.turns[1].bar == nil)
 
-local function goMonth(durationMs, usagePct)
-	local now = 1771027200000 -- 2026-02-14 00:00 UTC
-	local limit = lim("monthly", "MONTH", usagePct, now + 14 * 86400000, { durationMs = durationMs })
-	local quota = { revision = 2, state = "ok", groups = {{ provider = "opencode-go", handle = "h", name = "opencode-go",
+local day = 86400000
+local function utc(year, month, date)
+	return os.time({ year = year, month = month, day = date, hour = 13, min = 42, sec = 17 }) * 1000 + 321
+end
+
+local function monthTurn(provider, limit, now)
+	local quota = { revision = 2, state = "ok", groups = {{ provider = provider, handle = "h", name = provider,
 		fetchedAt = now, availability = "fresh", limits = { limit } }} }
-	local turn = v.frame(quota, {}, now).turns[1]
+	return v.frame(quota, {}, now).turns[1]
+end
+
+local febReset = utc(2026, 2, 28)
+local function goMonth(durationMs, usagePct, resetMs, id)
+	local reset = resetMs or febReset
+	local now = reset - 14 * day
+	local limit = lim(id or "monthly", "MONTH", usagePct, reset, { durationMs = durationMs })
+	local turn = monthTurn("opencode-go", limit, now)
 	local row = turn.rows[1]
 	assert(turn.name == "GO" and row.label == "MONTH")
 	assert(row.usage == usagePct and row.reset == "14d 0h")
-	return groups.view(limit, now), row
+	assert(limit.durationMs == durationMs)
+	local view = groups.view(limit, now)
+	if durationMs == nil then
+		assert(view.durationMs == nil and view.elapsedPct == nil and view.paceOverSec == nil)
+		assert(row.heat == nil and turn.bar == nil and row.cost == nil)
+	else
+		assert(row.estimatedElapsed == nil)
+	end
+	return view, row
 end
 
--- GO MONTH without duration keeps usage and countdown but has no elapsed time or pace.
-local missing, missingRow = goMonth(nil, 25)
-assert(missing.elapsedPct == nil and missing.paceOverSec == nil)
-assert(missingRow.pace == nil and missingRow.heat == nil)
+-- Calendar estimates are display-only, even when rounded usage and elapsed match.
+for _, case in ipairs({
+	{ febReset, 25, "~55%", "~9d 6h under" },
+	{ febReset, 55, "~55%", "~1h 12m over", "opencode-go:monthly" },
+	{ utc(2026, 3, 30), 25, "~53%", "~8d 12h under" }, -- Feb 28
+	{ utc(2024, 3, 29), 25, "~52%", "~7d 18h under" }, -- Feb 29
+	{ utc(2026, 1, 14), 25, "~55%", "~9d 6h under" }, -- Dec 14
+}) do
+	local _, row = goMonth(nil, case[2], case[1], case[5])
+	assert(row.estimatedElapsed == case[3] and row.pace == case[4], tostring(case[1]) .. ": " .. tostring(row.pace))
+end
+
+local function noEstimate(provider, limit, now)
+	local row = monthTurn(provider, limit, now).rows[1]
+	assert(row.estimatedElapsed == nil and row.pace == nil and row.heat == nil)
+end
+
+local start = utc(2026, 1, 28)
+local monthly = lim("monthly", "MONTH", 25, febReset)
+noEstimate("opencode-go", monthly, start - 1)
+assert(monthTurn("opencode-go", monthly, start).rows[1].estimatedElapsed == "~0%")
+assert(monthTurn("opencode-go", monthly, febReset) == nil)
+local mid = febReset - 14 * day
+noEstimate("zai", monthly, mid)
+noEstimate("opencode-go", lim("other", "MONTH", 25, febReset), mid)
+noEstimate("opencode-go", lim("monthly", "MONTH", nil, febReset), mid)
+noEstimate("opencode-go", lim("monthly", "MONTH", 25, nil), mid)
+noEstimate("opencode-go", lim("monthly", "MONTH", 25, febReset, { durationMs = 0 }), mid)
+noEstimate("opencode-go", lim("monthly", "MONTH", 25, febReset, { durationMs = day }), mid)
+noEstimate("opencode-go", lim("monthly", "MONTH", 0/0, febReset), mid)
 
 -- GO MONTH uses the supplied duration, not a fixed or calendar month.
 local short, shortRow = goMonth(28 * 86400000, 25)

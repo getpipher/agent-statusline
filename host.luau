@@ -290,10 +290,12 @@ local function panelQuota(snap: any, now: number): any?
 				}
 			else
 				for _, row in ipairs(panelRow.rows or {}) do
+					local estimated = type(row.estimatedElapsed) == "string"
 					rows[#rows + 1] = {
 						{ ui.span((panelRow.name or quotaGroups.displayLabel(panelRow.provider)) .. " " .. (row.label or ""), "mono") },
-						if type(row.usage) == "number" then ui.meter_cell(math.max(0, math.min(1, row.usage / 100)), { 0.7, 0.9 }) else {},
-						{ ui.span(if type(row.pace) == "string" and row.pace ~= "" then row.pace else "—", if type(row.heat) == "string" and row.heat == "error" then "error" elseif type(row.heat) == "string" and row.heat == "warn" then "warning" else "success") },
+						if estimated and type(row.usage) == "number" then { ui.span(math.floor(row.usage + 0.5) .. "%/" .. row.estimatedElapsed, "dim") }
+						elseif type(row.usage) == "number" then ui.meter_cell(math.max(0, math.min(1, row.usage / 100)), { 0.7, 0.9 }) else {},
+						{ ui.span(if type(row.pace) == "string" and row.pace ~= "" then row.pace else "—", if estimated then "dim" elseif type(row.heat) == "string" and row.heat == "error" then "error" elseif type(row.heat) == "string" and row.heat == "warn" then "warning" else "success") },
 						if type(row.cost) == "table" then { ui.span("$" .. format.formatMoney(row.cost.usd) .. (if type(row.cost.tokens) == "number" then " · " .. format.fmtTokens(row.cost.tokens) else ""), "dim") } else {},
 						{ ui.span(if type(row.reset) == "string" then row.reset else "—", "dim") },
 					}

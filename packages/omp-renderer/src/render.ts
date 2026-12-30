@@ -373,20 +373,39 @@ function limitVisible(l: AslQuotaLimit, now: number): boolean {
   return !(l.resetMs !== undefined && l.resetMs <= now);
 }
 
-function limitSeg(theme: SlTheme, l: AslQuotaLimit, now: number): string {
+function previousCalendarStartMs(resetMs: number): number {
+  const d = new Date(resetMs);
+  const day = d.getUTCDate();
+  d.setUTCDate(0);
+  d.setUTCDate(Math.min(day, d.getUTCDate()));
+  return d.getTime();
+}
+
+function limitSeg(theme: SlTheme, l: AslQuotaLimit, now: number, provider?: string): string {
   const label = l.label; // aliased by Task 3; windowLabel is raw source text, never display
   const hasUsage = l.usagePct !== undefined;
   const hasInterval = l.durationMs !== undefined && l.durationMs > 0 && l.resetMs !== undefined
     && l.resetMs - l.durationMs <= now && now < l.resetMs;
-  const hasElapsed = hasInterval;
+  // Display-only estimate for GO's monthly limit when no real duration is
+  // supplied: same UTC day in the prior month, clamped to that month's length.
+  // Never unlocks spend — spend stays gated on the real interval above.
+  const isMonthlyEstimate = provider === "opencode-go"
+    && (l.id === "monthly" || l.id === "opencode-go:monthly")
+    && l.durationMs === undefined && hasUsage && l.resetMs !== undefined;
+  const estimatedStartMs = isMonthlyEstimate ? previousCalendarStartMs(l.resetMs!) : undefined;
+  const estimated = estimatedStartMs !== undefined && estimatedStartMs <= now && now < l.resetMs!;
+  const effectiveDurationMs = hasInterval ? l.durationMs! : estimated ? l.resetMs! - estimatedStartMs! : undefined;
+  const hasElapsed = effectiveDurationMs !== undefined && effectiveDurationMs > 0 && l.resetMs !== undefined
+    && l.resetMs - effectiveDurationMs <= now && now < l.resetMs;
   const parts: string[] = [];
   let pace: { text: string; token: string } | null = null;
   if (hasUsage) {
     const usage = l.usagePct! > 100 ? "100%+" : `${Math.round(l.usagePct!)}%`;
     if (hasElapsed) {
-      const elapsed = 100 * (now - (l.resetMs! - l.durationMs!)) / l.durationMs!;
-      pace = paceFromOverSec(l.durationMs! * (l.usagePct! - elapsed) / 100_000);
-      parts.push(theme.fg(heat(l.usagePct!), `${label} ${usage}/${Math.round(elapsed)}%`));
+      const elapsed = 100 * (now - (l.resetMs! - effectiveDurationMs!)) / effectiveDurationMs!;
+      pace = paceFromOverSec(effectiveDurationMs! * (l.usagePct! - elapsed) / 100_000);
+      if (estimated) pace = { text: `~${pace.text}`, token: "dim" };
+      parts.push(theme.fg(heat(l.usagePct!), `${label} ${usage}/${estimated ? `~${Math.round(elapsed)}%` : `${Math.round(elapsed)}%`}`));
     } else {
       parts.push(theme.fg(heat(l.usagePct!), `${label} ${usage}`));
     }
@@ -412,7 +431,7 @@ function quotaGroupLines(theme: SlTheme, g: AslQuotaGroup, now: number, accent: 
   const label = groupLabel(g);
   const visible = g.limits.filter((l) => limitVisible(l, now));
   if (visible.length === 0) return [];
-  return visible.map((l) => ` ${glyph("󰚯")} ${glyph(label)} ${limitSeg(theme, l, now)}`);
+  return visible.map((l) => ` ${glyph("󰚯")} ${glyph(label)} ${limitSeg(theme, l, now, g.provider)}`);
 }
 
 export function renderRows(snap: AslSnapshot, env: RenderEnv): string[] {
