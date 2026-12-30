@@ -419,6 +419,81 @@ test("Codex quota expires against its own timestamp, not the snapshot clock", ()
   assert.equal(expired[0].includes("25%/60%"), false);
 });
 
+const evening = new Date(2026, 10, 19, 23, 59).getTime();
+const morning = new Date(2026, 10, 20, 0, 1).getTime();
+const afterIsha = {
+  ...snap.deen!,
+  computedAtMs: evening,
+  prayers: snap.deen!.prayers.map(p => ({ ...p, past: true })),
+  nextPrayer: { name: "Fajr", inSec: 15360 },
+};
+
+test("a feed refresh across local midnight cannot make yesterday's prayers current", () => {
+  const cached = { seq: 1, updatedMs: evening, deen: afterIsha };
+  const before = renderRows(cached, { theme, now: evening }).join("\n");
+  assert.match(before, /Fajr 04:15 \(4h 16m\)/);
+  assert.match(before, /Isha 19:01 ✓/);
+  assert.doesNotMatch(before, /prayers stale/);
+
+  const refreshed = { ...cached, seq: 2, updatedMs: morning };
+  const stale = renderRows(refreshed, { theme, now: morning }).join("\n");
+  assert.match(stale, /Fri 00:01.*20 Nov 2026.*Jakarta/);
+  assert.match(stale, /prayers stale/);
+  assert.doesNotMatch(stale, /19 Nov|Jumādá|✓|Fajr|04:15|11:51|15:07|17:52|19:01|4h 14m/);
+  assert.equal(renderRows(cached, { theme, now: evening }).join("\n"), before);
+
+  const deen = {
+    ...afterIsha, computedAtMs: morning, gregorian: "20 Nov 2026", hijri: "2 Jumādá al-ūlá 1448",
+    prayers: afterIsha.prayers.map(p => ({ ...p, past: false })),
+    nextPrayer: { name: "Fajr", inSec: 15240 },
+  };
+  const recovered = renderRows({ ...refreshed, deen }, { theme, now: morning }).join("\n");
+  assert.match(recovered, /2 Jumādá al-ūlá 1448 \(20 Nov 2026\)/);
+  assert.match(recovered, /Fajr 04:15 \(4h 14m\)/);
+  assert.doesNotMatch(recovered, /prayers stale|✓/);
+});
+
+test("same-day computation beats a wrong stored date; fetch failure labels last-good prayers", () => {
+  const current = { seq: 1, updatedMs: evening, deen: { ...afterIsha, gregorian: "18 Nov 2026" } };
+  const normal = renderRows(current, { theme, now: evening });
+  assert.match(normal[0], /1 Jumādá al-ūlá 1448 \(19 Nov 2026\)/);
+  assert.doesNotMatch(normal[0], /prayers stale|18 Nov/);
+  const failed = renderRows({ ...current, errors: { deen: "timeout" } }, { theme, now: evening });
+  assert.match(failed.join("\n"), /prayers stale/);
+  assert.match(failed.join("\n"), /Isha 19:01 ✓/);
+});
+
+test("legacy deen uses stored day before publication time; undated records stay stale under a fresh snapshot", () => {
+  const legacy = { ...afterIsha, computedAtMs: undefined };
+  for (const [deen, updatedMs] of [
+    [legacy, morning],
+    [{ ...legacy, gregorian: undefined }, morning],
+    [{ ...afterIsha, computedAtMs: new Date(2026, 10, 21).getTime() }, morning],
+  ] as const) {
+    const out = renderRows({ seq: 1, updatedMs, deen }, { theme, now: morning }).join("\n");
+    assert.match(out, /prayers stale/);
+    assert.match(out, /20 Nov 2026/);
+    assert.doesNotMatch(out, /✓|Fajr|Jumādá/);
+  }
+  const empty = renderRows({ seq: 1, updatedMs: morning }, { theme, now: morning });
+  assert.match(empty[0], /Fri 00:01/);
+  assert.doesNotMatch(empty.join("\n"), /prayers stale|✓/);
+});
+
+test("the imminent prayer counts down its final seconds from computation, not publication", () => {
+  const computedAtMs = new Date(2026, 10, 20, 4, 14, 1).getTime();
+  const deen = {
+    computedAtMs, prayers: [{ name: "Fajr", time: "04:15", past: false }],
+    nextPrayer: { name: "Fajr", inSec: 59 },
+  };
+  for (const [elapsed, remaining] of [[0, "59s"], [58000, "1s"]] as const) {
+    const now = computedAtMs + elapsed;
+    const rows = renderRows({ seq: 1, updatedMs: now, deen }, { theme, now });
+    assert.ok(rows[1].includes(warn(`Fajr 04:15 (${remaining})`)));
+    assert.doesNotMatch(rows[1], /✓/);
+  }
+});
+
 test("escalation band: next prayer inside escalateMinutes tints warning", () => {
   const soon = {
     ...snap,

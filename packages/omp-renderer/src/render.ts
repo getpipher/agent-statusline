@@ -11,7 +11,7 @@
 //              per render; advances one provider per render with ≥5 s between
 //   5 versions 󰚦 omp 18.22.1 · asl 0.1.0 · tern 0.9.28             omitted when all unknown
 //   6 drift     ⚠ pins drift: omp <found> ≠ <pin> … — VERSIONS.md §4   only on pin drift, first 60 s of session (non-rotating)
-import { formatReset, formatResetAbs, formatWeekday } from "./format.ts";
+import { formatGregorian, formatReset, formatResetAbs, formatWeekday } from "./format.ts";
 import type { AccentFn, SessionAccentInputs } from "./accent.ts";
 import type { AslDeen, AslMoneyWindow, AslProvider, AslQuotaGroup, AslQuotaLimit, AslSnapshot, AslWindow } from "./read.ts";
 import { OMP_PIN, TERN_PIN } from "./pins.ts";
@@ -196,14 +196,29 @@ export function staleMinutes(snap: AslSnapshot, now: number): number | null {
   return age > STALE_AFTER_MS ? Math.floor(age / 60_000) : null;
 }
 
-export function infoLine(theme: SlTheme, snap: AslSnapshot, sep: string, accent: AccentFn | null, now: number): string {
+// Other feeds republish updatedMs even when the last-good prayer patch is unchanged.
+function prayerDay(snap: AslSnapshot, now: number) {
+  const deen = snap.deen;
+  if (!deen) return null;
+  const today = formatGregorian(now);
+  const day = deen.computedAtMs !== undefined
+    ? formatGregorian(deen.computedAtMs)
+    : deen.gregorian;
+  return { today, current: day !== undefined && day === today };
+}
+
+export function infoLine(
+  theme: SlTheme, snap: AslSnapshot, sep: string, accent: AccentFn | null, now: number,
+  day = prayerDay(snap, now),
+): string {
   const glyph = accent ?? ((t: string) => theme.fg("dim", t));
   const d = new Date(now);
   const clock = `${formatWeekday(now)} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   const parts = [clock];
   const deen = snap.deen;
-  if (deen?.hijri) parts.push(deen.gregorian ? `${deen.hijri} (${deen.gregorian})` : deen.hijri);
+  if (day) parts.push(day.current && deen?.hijri ? `${deen.hijri} (${day.today})` : day.today);
   if (deen?.city) parts.push(deen.city);
+  if (day && (!day.current || snap.errors?.deen)) parts.push("prayers stale");
   let out = ` ${glyph("󰥔")} ${parts.map((part) => theme.fg("dim", part)).join(sep)}`;
   const stale = staleMinutes(snap, now);
   if (stale !== null) out += `${sep}${theme.fg("dim", `stale ${stale}m`)}`;
@@ -236,8 +251,10 @@ export function prayerLine(
     if (deen.nextPrayer && p.name === deen.nextPrayer.name) {
       // Next wins over `past` (post-Isha the next prayer is tomorrow's Fajr,
       // which still carries past=true in the snapshot).
-      const m = Math.max(0, Math.floor((deen.nextPrayer.inSec - elapsedSec) / 60));
-      const cd = m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+      const remaining = Math.max(0, deen.nextPrayer.inSec - elapsedSec);
+      const m = Math.floor(remaining / 60);
+      const cd = remaining > 0 && remaining < 60 ? `${Math.ceil(remaining)}s`
+        : m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
       const token = m <= escalateMinutes ? "warning" : "success";
       return theme.fg(token, `${p.name} ${p.time} (${cd})`);
     }
@@ -444,8 +461,11 @@ export function renderRows(snap: AslSnapshot, env: RenderEnv): string[] {
   const accent = env.accent ?? null;
   const escalateMinutes = snap.config?.escalateMinutes ?? env.escalateMinutes;
   const lines: string[] = [];
-  lines.push(infoLine(theme, snap, sep, accent, now));
-  if (snap.deen?.prayers.length) lines.push(prayerLine(theme, snap.deen, sep, accent, escalateMinutes, now, snap.updatedMs));
+  const day = prayerDay(snap, now);
+  lines.push(infoLine(theme, snap, sep, accent, now, day));
+  if (day?.current && snap.deen?.prayers.length) {
+    lines.push(prayerLine(theme, snap.deen, sep, accent, escalateMinutes, now, snap.updatedMs));
+  }
   const money = moneyLine(theme, snap, sep, accent, now, env.repo);
   if (money) lines.push(money);
   // Provider quota rows rotate: fixed order zai → GO → codex → pass, every provider
