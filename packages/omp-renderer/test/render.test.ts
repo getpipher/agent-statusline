@@ -821,6 +821,39 @@ test("mirror: reset-only limit shows countdown/local time, no fabricated usage/p
   assert.doesNotMatch(out, /\bold\b/);
 });
 
+function goMonthRow(durationMs?: number): string {
+  const now = Date.UTC(2026, 1, 14);
+  const resetMs = Date.UTC(2026, 1, 28);
+  const snapshot: AslSnapshot = {
+    seq: 1, updatedMs: now,
+    quota: { revision: 2, state: "ok", groups: [{
+      provider: "opencode-go", handle: "h1", name: "GO", availability: "fresh", fetchedAt: now,
+      limits: [{ id: "monthly", label: "MONTH", status: "ok", usagePct: 25, resetMs, durationMs }],
+    }] },
+  };
+  resetRotationState();
+  const row = renderRows(snapshot, { theme: { fg: (_, text) => text }, now }).find((line) => line.includes("MONTH"));
+  assert.ok(row);
+  assert.match(row, /\bGO\b/);
+  assert.match(row, /\b14d 0h\b/);
+  return row;
+}
+
+test("mirror: GO MONTH without duration keeps usage and countdown but omits elapsed and pace", () => {
+  const row = goMonthRow();
+  assert.match(row, /MONTH 25%/);
+  assert.doesNotMatch(row, /\/|\b(?:over|under)\b/);
+});
+
+test("mirror: GO MONTH uses the supplied 28- or 31-day duration for elapsed and pace", () => {
+  const february = goMonthRow(28 * 86_400_000);
+  assert.match(february, /MONTH 25%\/50%/);
+  assert.match(february, /\b7d 0h under\b/);
+  const longer = goMonthRow(31 * 86_400_000);
+  assert.match(longer, /MONTH 25%\/55%/);
+  assert.match(longer, /\b9d 6h under\b/);
+});
+
 test("mirror: stale/ambiguous degraded, persisted off and explicit re-enable via rotateSubs", () => {
   const g = [{ provider: "xai-oauth", handle: "h", name: "xai", availability: "ambiguous", fetchedAt: NOW, limits: [] }];
   resetRotationState();
