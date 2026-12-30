@@ -440,6 +440,7 @@ test("a feed refresh across local midnight cannot make yesterday's prayers curre
   assert.match(stale, /Fri 00:01.*20 Nov 2026.*Jakarta/);
   assert.match(stale, /prayers stale/);
   assert.doesNotMatch(stale, /19 Nov|Jumādá|✓|Fajr|04:15|11:51|15:07|17:52|19:01|4h 14m/);
+  // Both snapshots share `deen`. Hiding stale prayers must not mutate the cached evening data.
   assert.equal(renderRows(cached, { theme, now: evening }).join("\n"), before);
 
   const deen = {
