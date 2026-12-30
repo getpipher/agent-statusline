@@ -821,29 +821,71 @@ test("mirror: reset-only limit shows countdown/local time, no fabricated usage/p
   assert.doesNotMatch(out, /\bold\b/);
 });
 
-function goMonthRow(duration: { durationMs?: number } = {}): string {
-  const now = Date.UTC(2026, 1, 14);
-  const resetMs = Date.UTC(2026, 1, 28);
+const monthReset = Date.parse("2026-02-28T20:37:51.456Z");
+function goMonthRow({
+  provider = "opencode-go", resetMs = monthReset, now = resetMs - 14 * 86_400_000, ...limit
+}: {
+  provider?: string; resetMs?: number; now?: number; id?: string; usagePct?: number; durationMs?: number;
+} = {}, rowTheme: SlTheme = { fg: (_, text) => text }): string {
   const snapshot: AslSnapshot = {
     seq: 1, updatedMs: now,
     quota: { revision: 2, state: "ok", groups: [{
-      provider: "opencode-go", handle: "h1", name: "GO", availability: "fresh", fetchedAt: now,
-      limits: [{ id: "monthly", label: "MONTH", status: "ok", usagePct: 25, resetMs, ...duration }],
+      provider, handle: "h1", name: "GO", availability: "fresh", fetchedAt: now,
+      limits: [{ id: "monthly", label: "MONTH", status: "ok", usagePct: 25, resetMs, usd: 1.25, tokens: 100_000, ...limit }],
     }] },
   };
   resetRotationState();
-  const row = renderRows(snapshot, { theme: { fg: (_, text) => text }, now }).find((line) => line.includes("MONTH"));
-  assert.ok(row);
-  assert.match(row, /\bGO\b/);
-  assert.match(row, /\b14d 0h\b/);
-  return row;
+  return renderRows(snapshot, { theme: rowTheme, now }).find((line) => line.includes("MONTH")) ?? "";
 }
 
-test("mirror: GO MONTH without duration keeps usage and countdown but omits elapsed and pace", () => {
+test("mirror: GO MONTH marks only estimated elapsed and pace, never unlocks spend", () => {
   const row = goMonthRow();
   assert.equal(goMonthRow({ durationMs: undefined }), row);
-  assert.match(row, /MONTH 25%/);
-  assert.doesNotMatch(row, /\/|\b(?:over|under)\b/);
+  assert.match(row, /\bGO\b/);
+  assert.match(row, /MONTH 25%\/~55%/);
+  assert.match(row, /~9d 6h under/);
+  assert.match(row, / · 14d 0h · /);
+  assert.doesNotMatch(row, /\$|100\.0K/);
+});
+
+test("mirror: estimated over-pace stays neutral; only actual usage drives heat", () => {
+  const row = goMonthRow({ id: "opencode-go:monthly", usagePct: 55 }, theme);
+  assert.ok(row.includes(acc("MONTH 55%") + dim("/~55%")));
+  assert.ok(row.includes(dim("~1h 12m over")));
+  assert.doesNotMatch(row, /\$|100\.0K/);
+  const row70 = goMonthRow({ usagePct: 70 }, theme);
+  assert.ok(row70.includes(warn("MONTH 70%") + dim("/~55%")));
+  assert.ok(row70.includes(dim("~4d 16h over")));
+});
+
+test("mirror: GO MONTH clamps the previous UTC date across short months and year rollover", () => {
+  for (const [date, elapsed, pace] of [
+    ["2026-03-30", "~53%", "~8d 12h under"],
+    ["2024-03-29", "~52%", "~7d 18h under"],
+    ["2026-01-14", "~55%", "~9d 6h under"],
+  ] as const) {
+    const row = goMonthRow({ resetMs: Date.parse(`${date}T20:37:51.456Z`) });
+    assert.ok(row.includes(`MONTH 25%/${elapsed}`), row);
+    assert.ok(row.includes(pace), row);
+    assert.match(row, / · 14d 0h · /);
+  }
+});
+
+test("mirror: estimates require GO monthly identity, usage and an active interval", () => {
+  const start = Date.parse("2026-01-28T20:37:51.456Z");
+  assert.equal(goMonthRow({ now: monthReset }), "");
+  for (const options of [
+    { provider: "zai" }, { id: "other" }, { now: start - 1 },
+    { durationMs: 0 }, { durationMs: 7 * 86_400_000 },
+  ]) {
+    const row = goMonthRow(options);
+    assert.match(row, /MONTH 25%/);
+    assert.doesNotMatch(row, /~|\/|over|under|\$|100\.0K/);
+  }
+  const resetOnly = goMonthRow({ usagePct: undefined });
+  assert.match(resetOnly, /14d 0h/);
+  assert.doesNotMatch(resetOnly, /~|%|over|under|\$|100\.0K/);
+  assert.match(goMonthRow({ now: start }), /MONTH 25%\/~0%/);
 });
 
 test("mirror: GO MONTH uses the supplied 28- or 31-day duration for elapsed and pace", () => {
@@ -853,6 +895,14 @@ test("mirror: GO MONTH uses the supplied 28- or 31-day duration for elapsed and 
   const longer = goMonthRow({ durationMs: 31 * 86_400_000 });
   assert.match(longer, /MONTH 25%\/55%/);
   assert.match(longer, /\b9d 6h under\b/);
+  for (const row of [february, longer]) {
+    assert.match(row, /\bGO\b/);
+    assert.match(row, / · 14d 0h · /);
+    assert.doesNotMatch(row, /~/);
+    assert.match(row, /\$1\.25.*100\.0K/);
+  }
+  const exact = goMonthRow({ durationMs: 31 * 86_400_000, usagePct: 55 }, theme);
+  assert.ok(exact.includes(warn("1h 12m over")));
 });
 
 test("mirror: stale/ambiguous degraded, persisted off and explicit re-enable via rotateSubs", () => {

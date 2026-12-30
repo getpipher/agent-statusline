@@ -39,7 +39,8 @@ end
 
 -- OpenCode Go monthly meter: window starts on the same UTC day-of-month in the
 -- previous month, clamped to that month's last day (Mar 31 → Feb 28/29; Jan → prev year).
--- Luau timestamps are second-resolution, so the sub-second part of the TS port is dropped.
+-- Luau timestamps are second-resolution for os.date, so floor to whole seconds
+-- and restore the sub-second part below.
 function M.previousMonthStartUtc(ts: number): number
 	local d = os.date("!*t", math.floor(ts / 1000))
 	local prevMonth = if d.month == 1 then 12 else d.month - 1
@@ -47,7 +48,7 @@ function M.previousMonthStartUtc(ts: number): number
 	local lastDay = daysInUtcMonth(prevYear, prevMonth)
 	local day = math.min(d.day, lastDay)
 	local secs = d.hour * 3600 + d.min * 60 + d.sec
-	return daysFromCivil(prevYear, prevMonth, day) * 86400000 + secs * 1000
+	return daysFromCivil(prevYear, prevMonth, day) * 86400000 + secs * 1000 + ts % 1000
 end
 
 function M.monthlyWindowMs(nextResetTime: number): number

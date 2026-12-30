@@ -236,7 +236,9 @@ local function rebuild()
 	for _, turn in ipairs(currentFrame.turns or {}) do
 			local rows: { any } = tern.json.array({})
 			for _, row in ipairs(turn.rows or {}) do
-				rows[#rows + 1] = { label = (turn.name or groups.displayLabel(turn.provider)) .. " " .. (row.label or ""), text = (if type(row.usage) == "number" then math.floor(row.usage + 0.5) .. "%" else "") .. (if type(row.reset) == "string" then " (" .. row.reset .. ")" else ""), tone = if type(row.heat) == "string" then row.heat else "muted" }
+				local usageText = if type(row.usage) == "number" then math.floor(row.usage + 0.5) .. "%" .. (if type(row.estimatedElapsed) == "string" then "/" .. row.estimatedElapsed else "") else ""
+				local resetText = if type(row.reset) == "string" then " (" .. (if type(row.pace) == "string" and type(row.estimatedElapsed) == "string" then row.pace .. " · " else "") .. row.reset .. ")" else ""
+				rows[#rows + 1] = { label = (turn.name or groups.displayLabel(turn.provider)) .. " " .. (row.label or ""), text = usageText .. resetText, tone = if type(row.heat) == "string" then row.heat else "muted" }
 			end
 			local bar: any? = nil
 			if type(turn.bar) == "table" then bar = { value = turn.bar.usagePct / 100, text = (turn.name or turn.provider) .. " " .. math.floor(turn.bar.usagePct + 0.5) .. "%" } end

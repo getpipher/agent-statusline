@@ -55,6 +55,8 @@ type Envelope = {state:Quota['state'], complete:boolean, reports:Report[]};
 
 Pin the same fixture expectations in Luau and TS: `xai credits 42%/50% · $1.25 100K`, build/chat without spend, same aliases, rounding, heat and local time. For `start=resetMs-durationMs`, positive duration and `start ≤ nowMs < resetMs`, `elapsedPct=100*(nowMs-start)/durationMs`; with usage, `paceOverSec=durationMs*(usagePct-elapsedPct)/100000` (positive over, negative under per `lib/windows.luau:73-86`). Round only for display. Reset reached hides the limit; reset alone allows countdown and local time. Missing either bound omits elapsed, pace and spend, **not** fresh usage or safe status. Never infer from `MONTH` or `1w`.
 
+**Display-only exception:** In both renderers, only grouped `opencode-go` monthly limits with usage, a future reset and no duration may use the previous UTC calendar month’s corresponding reset instant (clamp day, preserve milliseconds and time of day) as an estimated start. Apply the same active interval and unrounded math above. With 14 days left before 2026-02-28 UTC, show `25%/~55% (~9d 6h under …)` in neutral styling for the estimates. Supplied positive durations take precedence. Leave snapshot data, spend, warnings, heat, bars, compact pill and legacy rows unchanged.
+
 ### Task 1: Bound the private SQLite projection
 
 **Files:** Create `scripts/quota-reports.mjs`, `test/quota-reports.test.mjs`; add the green command to `.github/workflows/ci.yml:23-30`.

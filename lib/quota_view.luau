@@ -38,6 +38,14 @@ local function buildRow(provider: string, limit: any, nowMs: number): any?
 	if isFinite(view.usagePct) and isFinite(view.durationMs) and isFinite(view.elapsedPct) and isFinite(view.resetMs) then
 		row.pace = windows.paceText(view.durationMs, view.usagePct, view.elapsedPct)
 		row.heat = windows.heat(view.usagePct, view.paceOverSec > 0)
+	elseif provider == "opencode-go" and (view.id == "monthly" or view.id == "opencode-go:monthly") and view.durationMs == nil and isFinite(view.usagePct) and isFinite(view.resetMs) then
+		local duration = windows.monthlyWindowMs(view.resetMs)
+		local start = view.resetMs - duration
+		if duration > 0 and start <= nowMs and nowMs < view.resetMs then
+			local elapsed = 100 * (nowMs - start) / duration
+			row.estimatedElapsed = "~" .. tostring(math.floor(elapsed + 0.5)) .. "%"
+			row.pace = "~" .. windows.paceText(duration, view.usagePct, elapsed)
+		end
 	end
 	if isFinite(limit.usd) and isFinite(limit.tokens) and (provider ~= "xai-oauth" or view.id == "xai-oauth:credits:1w") then
 		row.cost = { usd = limit.usd, tokens = limit.tokens }

@@ -41,6 +41,10 @@ Data is read-only side effects of your own machine and accounts:
   polled every 30 s. No provider API keys, no direct provider calls; unknown
   subscriptions are discovered from omp's reports. Prerequisites: Node 24 on
   Tern's PATH and an omp profile with usage reports cached.
+  When OpenCode Go reports monthly usage and a reset but no duration, omp
+  and Tern estimate elapsed time and pace from one UTC calendar month before
+  reset. In `25%/~55% (~9d 6h under …)`, usage is reported; `~` marks each
+  estimate. Estimates never affect warnings, bars or Cost.
 - **Deen** — prayer times + Hijri date from Aladhan for your city,
   cached per city-day.
 
