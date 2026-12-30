@@ -70,31 +70,37 @@ local noPace = { revision = 2, state = "ok", groups = {{ provider = "zai", handl
 local npf = v.frame(noPace, {}, 1000)
 assert(#npf.turns == 1 and npf.turns[1].rows[1].usage == 42 and npf.turns[1].rows[1].heat == nil and npf.turns[1].bar == nil)
 
-local function goMonth(durationMs)
+local function goMonth(durationMs, usagePct)
 	local now = 1771027200000 -- 2026-02-14 00:00 UTC
-	local limit = lim("monthly", "MONTH", 25, now + 14 * 86400000, { durationMs = durationMs })
+	local limit = lim("monthly", "MONTH", usagePct, now + 14 * 86400000, { durationMs = durationMs })
 	local quota = { revision = 2, state = "ok", groups = {{ provider = "opencode-go", handle = "h", name = "opencode-go",
 		fetchedAt = now, availability = "fresh", limits = { limit } }} }
 	local turn = v.frame(quota, {}, now).turns[1]
 	local row = turn.rows[1]
 	assert(turn.name == "GO" and row.label == "MONTH")
-	assert(row.usage == 25 and row.reset == "14d 0h")
+	assert(row.usage == usagePct and row.reset == "14d 0h")
 	return groups.view(limit, now), row
 end
 
 -- GO MONTH without duration keeps usage and countdown but has no elapsed time or pace.
-local missing, missingRow = goMonth(nil)
+local missing, missingRow = goMonth(nil, 25)
 assert(missing.elapsedPct == nil and missing.paceOverSec == nil)
 assert(missingRow.pace == nil and missingRow.heat == nil)
 
 -- GO MONTH uses the supplied duration, not a fixed or calendar month.
-local short, shortRow = goMonth(28 * 86400000)
+local short, shortRow = goMonth(28 * 86400000, 25)
 assert(short.elapsedPct == 50 and short.paceOverSec == -604800)
-assert(shortRow.pace == "7d 0h under")
-local long, longRow = goMonth(31 * 86400000)
+assert(shortRow.pace == "7d 0h under" and shortRow.heat == "accent")
+local long, longRow = goMonth(31 * 86400000, 25)
 assert(math.abs(long.elapsedPct - 54.83871) < 0.00001 and math.abs(long.paceOverSec + 799200) < 0.001)
 -- Compute pace from the full elapsed fraction, not the rounded 55% display value.
 assert(longRow.pace == "9d 6h under", "31-day GO MONTH: expected 9d 6h under, got " .. tostring(longRow.pace))
+assert(longRow.heat == "accent")
+
+-- 17/31 days elapsed rounds to 55%, but 55% usage is already over pace.
+local over, overRow = goMonth(31 * 86400000, 55)
+assert(math.abs(over.paceOverSec - 4320) < 0.001)
+assert(overRow.pace == "1h 12m over" and overRow.heat == "warn")
 
 -- xAI trio: only the credits row carries Cost; slots are money-free.
 local xai = { revision = 2, state = "ok", groups = {{ provider = "xai-oauth", handle = "h", name = "xai", fetchedAt = 1000, availability = "fresh",
