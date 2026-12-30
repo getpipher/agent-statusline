@@ -36,10 +36,8 @@ local function buildRow(provider: string, limit: any, nowMs: number): any?
 	if isFinite(view.usagePct) then row.usage = view.usagePct end
 	if isFinite(view.resetMs) then row.reset = format.formatReset(view.resetMs, nowMs) end
 	if isFinite(view.usagePct) and isFinite(view.durationMs) and isFinite(view.elapsedPct) and isFinite(view.resetMs) then
-		local len = windows.lenFor({ label = view.label, resetMs = view.resetMs, durationMs = view.durationMs })
-		local elapsed = windows.windowElapsedPercent(view.resetMs, len, nowMs)
-		row.pace = windows.paceText(len, view.usagePct, elapsed)
-		row.heat = windows.heat(view.usagePct, windows.paceSeconds(len, view.usagePct, elapsed) > 0)
+		row.pace = windows.paceText(view.durationMs, view.usagePct, view.elapsedPct)
+		row.heat = windows.heat(view.usagePct, view.paceOverSec > 0)
 	end
 	if isFinite(limit.usd) and isFinite(limit.tokens) and (provider ~= "xai-oauth" or view.id == "xai-oauth:credits:1w") then
 		row.cost = { usd = limit.usd, tokens = limit.tokens }
