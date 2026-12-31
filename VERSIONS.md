@@ -8,8 +8,8 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 
 | Surface | Version | Source of truth | How it ships |
 |---|---|---|---|
-| omp renderer (`asl` in omp pane) | **0.2.41** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
-| Tern plugin (`asl` in Tern panel) | **0.2.41** | `plugin.toml:4` + `host.luau` (`PLUGIN_VERSION`) | Frozen tagged snapshot — `scripts/deploy-tern.sh` cuts `agent-statusline-<ver>` from the `v<ver>` tag; **not** in the npm tarball |
+| omp renderer (`asl` in omp pane) | **0.2.42** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
+| Tern plugin (`asl` in Tern panel) | **0.2.42** | `plugin.toml:4` + `host.luau` (`PLUGIN_VERSION`) | Frozen tagged snapshot — `scripts/deploy-tern.sh` cuts `agent-statusline-<ver>` from the `v<ver>` tag; **not** in the npm tarball |
 | Repo root package | 0.1.0 (dead) | `package.json` (`"private"`) | Never published; ignore |
 
 
@@ -19,6 +19,8 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 **Status 2026-12-27: 0.2.37 RELEASED — hide-`ok` quota status fix (PR #59, `d4af662`) rides this tag; lockstep bump only, no re-pin; pins stay omp 19.8.14 / Tern 1.0.5. Release run 52132960482 passed on the tagged commit (tag guard ✓, pins freshness ✓, Publish ✓); npm 0.2.37 resolved with `dist.attestations` provenance present.**
 
 **Status 2026-12-27: 0.2.38 RELEASED — hide-`degraded` fix (PR #60, merge `d3eff7a`) rides this tag; lockstep bump only, no re-pin; pins stay omp 19.8.14 / Tern 1.0.5. Release run 52135880036 passed on the tagged commit (tag guard ✓, pins freshness ✓, Publish ✓); npm 0.2.38 resolved with `dist.attestations` provenance present.**
+
+**Status 2026-12-31: 0.2.42 PREPARED — restart hint for stale renderer stamps (#73, closes #72); pins unchanged omp 19.9.1 / Tern 1.0.7.**
 
 **Status 2026-12-31: 0.2.41 RELEASED — signed annotated tag `v0.2.41` (tag object `aa0419c`) on merge `e32800e` (PR #71); lockstep bump with re-pin: omp 19.9.0 → 19.9.1 (COMPATIBLE, see §3), Tern pin unchanged 1.0.7. PR #69 (merge `06cb959`) fixes midnight and prayer boundary handling (#67/#68). Release run 52873859994 passed (tag guard ✓, Publish ✓); npm latest `0.2.41` resolved with provenance, tarball HTTP 200. omp install `--force` + `doctor` 4 ok / 0 warnings; stamp legs baseline/mismatch/at-pin pass; `deploy-tern.sh 0.2.41` (.path flip, reload, snapshot byte-identical to tag), `check-pins.sh` all OK. Fresh pane: Gregorian = today, no early ✓, no drift. Compatible rollout — existing panes pick up the renderer on next restart.**
 
