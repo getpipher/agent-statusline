@@ -58,6 +58,21 @@ legacy.gregorian = "01 Jan 2027"
 legacy.computedAtMs = midnight + 86_400_000
 checkStale("future computation outranks stored date", legacy, midnight)
 
+-- Same-day legacy positive (#70): a record that predates computedAtMs but whose
+-- stored date matches the local day of `now` renders un-staled, and its
+-- countdown elapses from the global update time.
+local legacyToday = table.clone(evening)
+legacyToday.computedAtMs = nil
+legacyToday.gregorian = "01 Jan 2027"
+local current = view.state({ deen = legacyToday, updatedMs = midnight - 1000 }, midnight)
+assert(not current.marker and current.gregorian == "01 Jan 2027", "same-day legacy record wrongly staled")
+assert(current.city == "Jakarta" and current.hijri == "22 Rajab", "same-day legacy record lost city or Hijri")
+assert(current.prayers and current.prayers[1].name == "Fajr" and current.prayers[2].past,
+	"same-day legacy record lost prayer rows")
+assert(current.nextPrayer.name == "Fajr" and current.remainingSec == 15420,
+	"legacy countdown must elapse from the global update, not a missing computedAtMs")
+assert(current.countdown ~= nil, "same-day legacy record lost countdown")
+
 local empty = view.state({}, midnight)
 assert(not empty.marker and empty.prayers == nil, "missing deen is not stale")
 print("deen view: local rollover, freshness and countdown cases passed")

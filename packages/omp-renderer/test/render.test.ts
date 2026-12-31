@@ -482,6 +482,22 @@ test("legacy deen uses stored day before publication time; undated records stay 
   assert.doesNotMatch(empty.join("\n"), /prayers stale|✓/);
 });
 
+test("legacy deen with a same-day stored date renders current without a stale marker", () => {
+  // A record that predates computedAtMs but whose stored gregorian matches the
+  // local day of `now` must render un-staled: the stored day is its freshness
+  // authority. The countdown elapses from the whole-snapshot updatedMs, which
+  // is the fallback base for older snapshots.
+  const legacyToday = { ...afterIsha, computedAtMs: undefined, gregorian: "20 Nov 2026" };
+  const out = renderRows(
+    { seq: 1, updatedMs: morning - 60_000, deen: legacyToday },
+    { theme, now: morning },
+  ).join("\n");
+  assert.match(out, /1 Jumādá al-ūlá 1448 \(20 Nov 2026\)/);
+  assert.match(out, /Fajr 04:15 \(4h 15m\)/);
+  assert.match(out, /Isha 19:01 ✓/);
+  assert.doesNotMatch(out, /prayers stale/);
+});
+
 test("the imminent prayer counts down its final seconds from computation, not publication", () => {
   const computedAtMs = new Date(2026, 10, 20, 4, 14, 1).getTime();
   const deen = {
