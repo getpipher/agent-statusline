@@ -13,6 +13,7 @@ import { parseSnapshot, snapshotPath, configPath, createSnapshotReader, parseRot
 import { renderRows, heat, paceFromOverSec, rotateOn, resetRotationState, providerFresh, degradedLine, versionLine, type SlTheme } from "../src/render.ts";
 import { currentRepoName } from "../src/index.ts";
 import { getSessionAccentHex, nameToHash } from "../src/accent.ts";
+import { installedAslVersion } from "../src/versions.ts";
 import type { AslSnapshot } from "../src/read.ts";
 
 process.env.TZ = "Asia/Jakarta";
@@ -137,7 +138,7 @@ test("prayer countdown subtracts elapsed since computedAtMs and crosses the esca
   // computedAtMs is 09:58:00; at 14:43 (4h 45m later) the raw inSec (18540 s) has 17100 s
   // elapsed → 24 min remain, inside the 30-minute escalation band → warning.
   const now = 1795057080000 + 4 * 3600_000 + 45 * 60_000;
-  const lines = renderRows(snap, { installedAsl: "0.1.0", theme, now, stamp: { omp: "19.8.2", asl: "0.1.2", tern: "0.9.60" } });
+  const lines = renderRows(snap, { installedAsl: "0.1.2", theme, now, stamp: { omp: "19.8.2", asl: "0.1.2", tern: "0.9.60" } });
   assert.match(lines[1], /Asr 15:07 \(24m\)/);
   assert.equal(lines[1], ` ${dim("󰣎")} ${[dim("Fajr 04:15 ✓"), dim("Dhuhr 11:51 ✓"), warn("Asr 15:07 (24m)"), txt("Maghrib 17:52"), txt("Isha 19:01")].join(sep)}`);
 });
@@ -1075,6 +1076,9 @@ test("versionLine: stamp.asl stale vs installedAsl → dim restart hint after te
   const hint = dim("(asl 0.2.42 installed · restart to update)");
   assert.ok(out.includes(hint), "hint is dim-styled");
   assert.ok(out.includes(dim("1.0.7") + sep + hint), "hint appended after tern segment");
+  assert.ok(versionLine(theme, { asl: "0.2.41" }, null, "0.2.42")!.includes(dim("0.2.41") + sep + dim("(asl 0.2.42 installed · restart to update)")));
+  assert.match(versionLine(theme, { omp: "19.9.1", asl: "0.2.41", tern: null }, null, "0.2.42")!, /restart/);
+  assert.equal(versionLine(theme, { omp: "19.9.1", asl: "0.2.41", tern: "1.0.7" }, null, ""), versionLine(theme, { omp: "19.9.1", asl: "0.2.41", tern: "1.0.7" }, null));
 });
 
 test("versionLine: installedAsl matches stamp.asl → no hint", () => {
@@ -1099,10 +1103,9 @@ test("versionLine: stamp.asl unknown + installedAsl set → no hint (unknown leg
 // installed version (fallback → installedAslVersion()), so a stamp whose asl
 // leg ≠ installed version renders the hint. Assert against the imported value
 // so this stays green regardless of the package version on disk.
-import { installedAslVersion } from "../src/versions.ts";
-test("renderRows: no installedAsl override → hint when stamp.asl differs from installed", () => {
+test("renderRows: no installedAsl override → hint when stamp.asl differs from installed", (t) => {
   const installed = installedAslVersion();
-  if (!installed || installed === "0.1.0") return; // nothing to contrast with on disk
+  if (!installed || installed === "0.1.0") { t.skip("installed version not contrastable with fixture stamp"); return; }
   const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" } });
   assert.match(lines.at(-1)!, new RegExp(`\\(asl ${installed.replaceAll(".", "\\.")} installed · restart to update\\)`));
 });
