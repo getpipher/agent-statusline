@@ -79,6 +79,7 @@ omp plugin install @getpipher/agent-statusline
 
 It needs Tern to have produced a snapshot at least once. Afterward, the
 info row's `· stale Xm` chip reports the age of the shared snapshot.
+Existing panes keep their startup version stamp until restart; once an upgrade lands (and the running stamp and installed package can be read), the versions row shows `(asl X.Y.Z installed · restart to update)` until then.
 Money uses its own scan timestamp and window cutoffs, even if Tern is not
 running or other rows have just been refreshed. Local renderer refreshes
 re-read the snapshot file only; they never change a group's `fetchedAt`.

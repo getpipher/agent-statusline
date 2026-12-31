@@ -1,8 +1,9 @@
 // src/versions.ts — version-row stamp sources, copied from omp-statusline
-// v0.8.12 (src/versions.ts; slVersion → aslVersion). All resolved once per
-// process and cached: the stamp describes the RUNNING omp, the INSTALLED
-// renderer, and the HOSTING tern terminal, none of which changes while the
-// session lives.
+// v0.8.12 (src/versions.ts; slVersion → aslVersion). The RUNNING omp, the
+// startup copy of the INSTALLED renderer, and the HOSTING tern terminal legs
+// are resolved once per process and cached; installedAslVersion() re-reads
+// on a short TTL because an upgrade replaces package.json mid-session.
+import { performance } from "node:perf_hooks";
 import { readFileSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -86,17 +87,36 @@ export function ternVersion(env: NodeJS.ProcessEnv = process.env): string | null
   return ternCache;
 }
 
-let aslCache: string | null | undefined;
-
 // This package's own package.json, resolved relative to this module — works both
 // in the repo and under ~/.omp/plugins/node_modules/@getpipher/agent-statusline/.
-export function aslVersion(): string | null {
-  if (aslCache !== undefined) return aslCache;
+function readPkgVersion(): string | null {
   try {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version?: unknown };
-    aslCache = typeof pkg.version === "string" && pkg.version.length > 0 ? pkg.version : null;
+    return typeof pkg.version === "string" && pkg.version.length > 0 ? pkg.version : null;
   } catch {
-    aslCache = null;
+    return null;
   }
+}
+
+let aslCache: string | null | undefined;
+
+export function aslVersion(): string | null {
+  if (aslCache !== undefined) return aslCache;
+  aslCache = readPkgVersion();
   return aslCache;
+}
+
+// package.json on disk mid-session, so this re-reads at most once per 60 s
+// TTL window. Never throws: unparseable/missing → null (unknown leg makes
+// no claim).
+const INSTALLED_TTL_MS = 60_000;
+let installedCache: string | null | undefined;
+let installedReadAtMs = 0;
+
+export function installedAslVersion(): string | null {
+  const now = performance.now();
+  if (installedCache !== undefined && now - installedReadAtMs < INSTALLED_TTL_MS) return installedCache;
+  installedCache = readPkgVersion();
+  installedReadAtMs = now;
+  return installedCache;
 }
