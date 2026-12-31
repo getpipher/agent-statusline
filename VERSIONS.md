@@ -8,8 +8,8 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 
 | Surface | Version | Source of truth | How it ships |
 |---|---|---|---|
-| omp renderer (`asl` in omp pane) | **0.2.40** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
-| Tern plugin (`asl` in Tern panel) | **0.2.40** | `plugin.toml:4` + `host.luau` (`PLUGIN_VERSION`) | Frozen tagged snapshot — `scripts/deploy-tern.sh` cuts `agent-statusline-<ver>` from the `v<ver>` tag; **not** in the npm tarball |
+| omp renderer (`asl` in omp pane) | **0.2.41** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
+| Tern plugin (`asl` in Tern panel) | **0.2.41** | `plugin.toml:4` + `host.luau` (`PLUGIN_VERSION`) | Frozen tagged snapshot — `scripts/deploy-tern.sh` cuts `agent-statusline-<ver>` from the `v<ver>` tag; **not** in the npm tarball |
 | Repo root package | 0.1.0 (dead) | `package.json` (`"private"`) | Never published; ignore |
 
 
@@ -19,6 +19,8 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 **Status 2026-12-27: 0.2.37 RELEASED — hide-`ok` quota status fix (PR #59, `d4af662`) rides this tag; lockstep bump only, no re-pin; pins stay omp 19.8.14 / Tern 1.0.5. Release run 52132960482 passed on the tagged commit (tag guard ✓, pins freshness ✓, Publish ✓); npm 0.2.37 resolved with `dist.attestations` provenance present.**
 
 **Status 2026-12-27: 0.2.38 RELEASED — hide-`degraded` fix (PR #60, merge `d3eff7a`) rides this tag; lockstep bump only, no re-pin; pins stay omp 19.8.14 / Tern 1.0.5. Release run 52135880036 passed on the tagged commit (tag guard ✓, pins freshness ✓, Publish ✓); npm 0.2.38 resolved with `dist.attestations` provenance present.**
+
+**Status 2026-12-31: 0.2.41 PREPARED — not released yet. PR #69 (`06cb959`) fixes midnight and prayer boundary handling (#67/#68), omp re-pin only, no Tern change. omp pin 19.9.0 → 19.9.1 (verdict COMPATIBLE, zero renderer code changes — see §3). Tern pin unchanged 1.0.7.**
 
 **Status 2026-12-30: 0.2.40 RELEASED — signed annotated tag `v0.2.40` (tag object `db7d912`) on `7b8b504`; lockstep bump only, no re-pin; pins stay omp 19.9.0 / Tern 1.0.7. PR #64 (merge `ca87f36`, #62/#63) fixes Tern grouped-quota pace precision — unrounded elapsed percentage for pace, signed gap for heat (incl. 31-day rounding case). PR #66 (merge `1428f4d`, #65) adds estimated GO MONTH pace in omp and Tern: reset-only intervals estimate the start one UTC calendar month earlier, clamped at month end, marked with `~`, preferring supplied durations; estimates stay out of warnings, bars, and spend. Release run 52795046144 passed on the tagged commit (tag guard ✓, Publish ✓); npm latest `0.2.40` resolved with `dist.attestations` provenance present and tarball HTTP 200. Live install verified: `omp plugin doctor` 4 ok / 0 warnings / 0 errors; fresh omp session shows `asl 0.2.40` with no drift. `scripts/deploy-tern.sh 0.2.40` loaded 0.2.40, snapshot byte-identical to tag, `check-pins.sh` passed. Compatible rollout — existing panes pick up the renderer on next restart.**
 
@@ -270,14 +272,14 @@ Where each `asl X.Y.Z` stamp comes from:
 
 | Host | Last verified/pinned | Last audited | Verdict |
 |---|---|---|---|
-| omp | 19.2.1 at last release (probe-verified 2026-11-28, `7e23ace`); 19.6.1 pins updated at `src/theme-inputs.ts:3,6` and `src/render.ts:29-45` (2026-12-15); 19.7.0 re-pin only (2026-12-16) — provenance comments in `src/theme-inputs.ts`, `src/render.ts`, `src/index.ts` updated — `test/theme-inputs.test.ts:4,28` remains intentionally 19.2.1-faithful compatibility characterization, not re-pinned; 19.7.1 re-pin only (2026-12-17); 19.8.0 re-pin only (2026-12-18); 19.8.2 re-pin only (2026-12-18); 19.8.4 re-pin only (2026-12-20); 19.8.6 re-pin only (2026-12-20); 19.8.9 re-pin only (2026-12-22); 19.8.10 re-pin only (2026-12-23); 19.8.12 re-pin only (2026-12-24); 19.8.14 re-pin only (2026-12-25); 19.9.0 re-pin only (2026-12-30) | **19.9.0 (audited 2026-12-30; binary census on 19.8.14 vs 19.9.0; see §3)** — prior: 19.8.14 (audited 2026-12-25; binary census on 19.8.12 vs 19.8.14 binaries; see §3)** | Compatible; re-pin only, zero code changes (see §3) |
+| omp | 19.2.1 at last release (probe-verified 2026-11-28, `7e23ace`); 19.6.1 pins updated at `src/theme-inputs.ts:3,6` and `src/render.ts:29-45` (2026-12-15); 19.7.0 re-pin only (2026-12-16) — provenance comments in `src/theme-inputs.ts`, `src/render.ts`, `src/index.ts` updated — `test/theme-inputs.test.ts:4,28` remains intentionally 19.2.1-faithful compatibility characterization, not re-pinned; 19.7.1 re-pin only (2026-12-17); 19.8.0 re-pin only (2026-12-18); 19.8.2 re-pin only (2026-12-18); 19.8.4 re-pin only (2026-12-20); 19.8.6 re-pin only (2026-12-20); 19.8.9 re-pin only (2026-12-22); 19.8.10 re-pin only (2026-12-23); 19.8.12 re-pin only (2026-12-24); 19.8.14 re-pin only (2026-12-25); 19.9.0 re-pin only (2026-12-30); 19.9.1 re-pin only (2026-12-31) | **19.9.1 (audited 2026-12-31; binary census on 19.9.0 vs 19.9.1; see §3)** — prior: 19.9.0 (audited 2026-12-30; binary census on 19.8.14 vs 19.9.0; see §3)** | Compatible; re-pin only, zero code changes (see §3) |
 | Tern | `tern.d.luau` previously generated 2026-11-19 (`c457f1f`) | **1.0.7 (`e66a2e0`), audited 2026-12-30; 1.0.5 (`84aa050`), audited 2026-12-27; 1.0.4 (`9f6b5a5`) audited 2026-12-25; 1.0.3 (`8055aad`) audited 2026-12-24; `tern plugin types` regen 173,326 bytes (sha256 `a110e87d…`, 3,549 lines) vs committed 1.0.4 defs 170,006 bytes (`6cf74087…`, 3,500 lines): diff 57 additions / 8 deletions, all widenings/comments only; all used APIs present; prior 1.0.4 regen was byte-identical to 1.0.3 defs (170,006 bytes, `6cf74087…`, 3,500 lines); prior 1.0.2 audit 2026-12-23** | Compatible; re-pin only (see §3) |
 
 Machine-readable pins (consumed by `scripts/check-pins.sh` — exactly one
 `omp_pin=` / `tern_pin=` line each; keep in sync with the table above):
 
 ```text
-omp_pin=19.9.0
+omp_pin=19.9.1
 tern_pin=1.0.7
 ```
 
@@ -332,6 +334,8 @@ tern plugin types diff   # or regenerate and `git diff tern.d.luau`
 
 | omp 19.8.14 → 19.9.0 (2026-12-30) | Compatible; zero code changes, span audited release-by-release (v19.8.15/v19.8.16/v19.9.0, no compat-surface changes in release bodies). Binary census 19.8.14→19.9.0: setWidget 19/19, belowEditor 7/7, session_start 10/11, session_switch 9/9, getSessionName 41/41, getCwd 201/213, onEntryAppended 5/5; theme probe matches known-good. | Re-pin only; `OMP_PIN` / `omp_pin=` moved to 19.9.0, render stamp fixtures re-pinned (deliberate-drift fixtures keep stale stamps). |
 | Tern 1.0.5 → 1.0.7 (2026-12-30) | Compatible; re-pin + regenerated defs. `tern --version` → 1.0.7 (`e66a2e0`); span v1.0.6/v1.0.7. Regenerated `tern.d.luau` 173,593 bytes (sha256 `19340351…`, 3,551 lines) vs committed 1.0.5 defs 173,326 bytes (sha256 `a110e87d…`, 3,549 lines): diff 6 insertions / 4 deletions, all comment-only; all used APIs present. | Re-pin only: `tern.d.luau` regen; no code changes. |
+| omp 19.9.0 → 19.9.1 (2026-12-31) | Compatible; no renderer logic changes required for the pin. Official compare `b07ddb6` → `a1f4b25` shows no used widget, theme, session event or usage-cache contract changes. Binary census vs 19.9.0, literal API counts identical 19/7/11/9/41/213/5 for `setWidget`, `belowEditor`, `session_start`, `session_switch`, `getSessionName`, `getCwd`, `onEntryAppended`. PTY `belowEditor` factory works; theme keys `[dark,depth,italics,json,name,symbols]`; truecolor dark titanium; `fg(text)` reset-only; `sessionManager` keys `[onEntryAppended]` with `getSessionName`/`getCwd` on prototype; re-registration restores single widget on `/new`, `/resume` switch not exercised. Tern 1.0.7 (`e66a2e0`) unchanged; regenerated defs 173,593 bytes identical. | Re-pin only: `OMP_PIN`/`omp_pin=` → 19.9.1 (2026-12-31). No renderer logic changes required. |
+
 
 ## 4. Future-update procedure
 
