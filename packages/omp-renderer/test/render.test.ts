@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSnapshot, snapshotPath, configPath, createSnapshotReader, parseRotateConfig } from "../src/read.ts";
-import { renderRows, heat, paceFromOverSec, rotateOn, resetRotationState, providerFresh, degradedLine, type SlTheme } from "../src/render.ts";
+import { renderRows, heat, paceFromOverSec, rotateOn, resetRotationState, providerFresh, degradedLine, versionLine, type SlTheme } from "../src/render.ts";
 import { currentRepoName } from "../src/index.ts";
 import { getSessionAccentHex, nameToHash } from "../src/accent.ts";
 import type { AslSnapshot } from "../src/read.ts";
@@ -68,7 +68,7 @@ const EXPECTED_FULL = [
 ];
 
 test("full snapshot → all six row kinds, exact ANSI strings", () => {
-  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" } });
+  const lines = renderRows(snap, { installedAsl: "0.1.0", theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" } });
   assert.deepEqual(lines, EXPECTED_FULL);
 });
 
@@ -77,7 +77,7 @@ test("windowSeg: spend segment hidden entirely when usd is undefined", () => {
   delete stripped.zai!.windows[0]!.usd;
   delete stripped.zai!.windows[0]!.tokens;
   resetRotationState();
-  const lines = renderRows(stripped, { theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" } });
+  const lines = renderRows(stripped, { installedAsl: "0.1.0", theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" } });
   assert.equal(lines[3], windowRow("zai", `${acc("5hrs 16%/26%")}${dim(" (")}${ok("30m under")}${dim(" · ")}${dim("3h 42m")}${dim(" · 13:42")}${dim(")")}`));
   assert.doesNotMatch(lines[3]!, /\$1\.42|620\.0K/);
 });
@@ -88,7 +88,7 @@ test("windowSeg: usd without tokens renders $ only, no token fragment or stray s
   delete stripped.zai!.windows[0]!.tokens;
   assert.equal(stripped.zai!.windows[0]!.usd, 1.42);
   resetRotationState();
-  const lines = renderRows(stripped, { theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" } });
+  const lines = renderRows(stripped, { installedAsl: "0.1.0", theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" } });
   assert.equal(lines[3], windowRow("zai", `${acc("5hrs 16%/26%")}${dim(" · ")}${ok("$1.42")}${dim(" (")}${ok("30m under")}${dim(" · ")}${dim("3h 42m")}${dim(" · 13:42")}${dim(")")}`));
   assert.doesNotMatch(lines[3]!, /620\.0K/);
 });
@@ -109,7 +109,7 @@ test("parseSnapshot: window usd/tokens are finite-only, never defaulted", () => 
 test("stale snapshot → dim `· stale Xm` chip on info row; provider rows degrade to a reason row", () => {
   resetRotationState(); // anchor the zai block so line-shape assertions hold
   const now = snap.updatedMs + 450_000; // 7.5 min → "stale 7m"
-  const lines = renderRows(snap, { theme, now, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" } });
+  const lines = renderRows(snap, { installedAsl: "0.1.0", theme, now, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" } });
   // zai/GO fetched 22 min before NOW (22.5 min at `now`) → past the 6-min
   // per-provider gate: the two percentage rows collapse into ONE degraded
   // reason row (never frozen percentages as current, never silent).
@@ -127,17 +127,17 @@ test("stale snapshot → dim `· stale Xm` chip on info row; provider rows degra
   // "stale" appears exactly twice: the info-row chip and the degraded row.
   assert.equal(lines.filter((l) => l.includes("stale")).length, 2);
   // 5-min boundary: exactly at the threshold → fresh; a second over → chip.
-  const atThreshold = renderRows(snap, { theme, now: snap.updatedMs + 300_000 });
+  const atThreshold = renderRows(snap, { installedAsl: "0.1.0", theme, now: snap.updatedMs + 300_000 });
   assert.match(atThreshold[0], /Thu 10:03/);
   assert.doesNotMatch(atThreshold[0], /stale/);
-  assert.match(renderRows(snap, { theme, now: snap.updatedMs + 300_001 })[0], /stale 5m/);
+  assert.match(renderRows(snap, { installedAsl: "0.1.0", theme, now: snap.updatedMs + 300_001 })[0], /stale 5m/);
 });
 
 test("prayer countdown subtracts elapsed since computedAtMs and crosses the escalate band", () => {
   // computedAtMs is 09:58:00; at 14:43 (4h 45m later) the raw inSec (18540 s) has 17100 s
   // elapsed → 24 min remain, inside the 30-minute escalation band → warning.
   const now = 1795057080000 + 4 * 3600_000 + 45 * 60_000;
-  const lines = renderRows(snap, { theme, now, stamp: { omp: "19.8.2", asl: "0.1.2", tern: "0.9.60" } });
+  const lines = renderRows(snap, { installedAsl: "0.1.0", theme, now, stamp: { omp: "19.8.2", asl: "0.1.2", tern: "0.9.60" } });
   assert.match(lines[1], /Asr 15:07 \(24m\)/);
   assert.equal(lines[1], ` ${dim("󰣎")} ${[dim("Fajr 04:15 ✓"), dim("Dhuhr 11:51 ✓"), warn("Asr 15:07 (24m)"), txt("Maghrib 17:52"), txt("Isha 19:01")].join(sep)}`);
 });
@@ -288,14 +288,14 @@ test("rotation: stale codex degrades to a reason row, never frozen percentages",
 test("rotation: per-provider toggles drop providers from the cycle", () => {
   resetRotationState();
   // zai off → cycle runs GO/codex; the first render anchors on GO (first remaining group).
-  const zaiOff = renderRows(snap, { theme, now: NOW, rotate: { zai: false } });
+  const zaiOff = renderRows(snap, { installedAsl: "0.1.0", theme, now: NOW, rotate: { zai: false } });
   assert.equal(zaiOff.some((l) => l.includes(dim("zai"))), false);
   assert.equal(zaiOff.filter((l) => l.includes(dim("GO"))).length, 3);
   // "off" string form behaves like false.
-  assert.equal(renderRows(snap, { theme, now: NOW, rotate: { zai: "off" } }).some((l) => l.includes(dim("zai"))), false);
+  assert.equal(renderRows(snap, { installedAsl: "0.1.0", theme, now: NOW, rotate: { zai: "off" } }).some((l) => l.includes(dim("zai"))), false);
   // Single remaining provider → always that provider, any bucket.
   for (const now of [NOW, NOW + 5000, NOW + 10000]) {
-    const goOnly = renderRows(snap, { theme, now, rotate: { zai: false, codex: false } });
+    const goOnly = renderRows(snap, { installedAsl: "0.1.0", theme, now, rotate: { zai: false, codex: false } });
     assert.equal(goOnly.filter((l) => l.includes(dim("GO"))).length, 3);
     assert.equal(goOnly.some((l) => l.includes(dim("zai"))), false);
   }
@@ -576,7 +576,7 @@ test("renderRows: unknown/missing repo falls back to the global REPO window", ()
   const scoped = { ...snap, money: scopedMoney };
   assert.equal(renderRows(scoped, { theme, now: NOW, repo: "not-a-known-repo" })[2], EXPECTED_FULL[2]);
   assert.equal(renderRows(scoped, { theme, now: NOW })[2], EXPECTED_FULL[2]);
-  assert.equal(renderRows(snap, { theme, now: NOW, repo: "agent-statusline" })[2], EXPECTED_FULL[2]);
+  assert.equal(renderRows(snap, { installedAsl: "0.1.0", theme, now: NOW, repo: "agent-statusline" })[2], EXPECTED_FULL[2]);
   // A bucket with a non-finite usd is not a valid window → global wins.
   const invalid = { ...scoped, money: { ...scopedMoney, byRepo: { "agent-statusline": { usd: Number.NaN } } } };
   assert.equal(renderRows(invalid, { theme, now: NOW, repo: "agent-statusline" })[2], EXPECTED_FULL[2]);
@@ -650,17 +650,17 @@ test("money: a recorded scan error renders even before any ledger arrives", () =
 });
 
 test("renderRows: no repo passed preserves today's exact full output", () => {
-  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" } });
+  const lines = renderRows(snap, { installedAsl: "0.1.0", theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" } });
   assert.deepEqual(lines, EXPECTED_FULL);
 });
 
 test("pin drift: stamp at pins → NO warning row", () => {
-  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" } });
+  const lines = renderRows(snap, { installedAsl: "0.1.0", theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" } });
   assert.equal(lines.some((l) => l.includes("pins drift")), false);
 });
 
 test("pin drift: omp mismatch → warning row with both versions, after versions line", () => {
-  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.8.4", asl: "0.1.0", tern: "1.0.7" } });
+  const lines = renderRows(snap, { installedAsl: "0.1.0", theme, now: NOW, stamp: { omp: "19.8.4", asl: "0.1.0", tern: "1.0.7" } });
   const drift = lines.filter((l) => l.includes("pins drift"));
   assert.equal(drift.length, 1);
   assert.equal(drift[0], ` ${warn("⚠ pins drift: omp 19.8.4 ≠ 19.9.1 — VERSIONS.md §4")}`);
@@ -669,38 +669,38 @@ test("pin drift: omp mismatch → warning row with both versions, after versions
 });
 
 test("pin drift: tern mismatch only → row carries the tern leg only", () => {
-  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "0.9.60" } });
+  const lines = renderRows(snap, { installedAsl: "0.1.0", theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "0.9.60" } });
   const drift = lines.filter((l) => l.includes("pins drift"));
   assert.equal(drift.length, 1);
   assert.equal(drift[0], ` ${warn("⚠ pins drift: tern 0.9.60 ≠ 1.0.7 — VERSIONS.md §4")}`);
 });
 
 test("pin drift: tern unknown + omp at pin → no drift claim, no row", () => {
-  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: null } });
+  const lines = renderRows(snap, { installedAsl: "0.1.0", theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: null } });
   assert.equal(lines.some((l) => l.includes("pins drift")), false);
 });
 
 // Drift-row visibility window (index.ts stamps an anchor at every bind and
 // closes it 60 s after session open; the gate lands here as driftVisible).
 test("pin drift window: drift + fresh session → row present (driftVisible defaults true)", () => {
-  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.8.0", asl: "0.1.0", tern: "1.0.7" } });
+  const lines = renderRows(snap, { installedAsl: "0.1.0", theme, now: NOW, stamp: { omp: "19.8.0", asl: "0.1.0", tern: "1.0.7" } });
   assert.equal(lines.filter((l) => l.includes("pins drift")).length, 1);
 });
 
 test("pin drift window: drift + window closed (>60s) → row absent", () => {
-  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.8.0", asl: "0.1.0", tern: "1.0.7" }, driftVisible: false });
+  const lines = renderRows(snap, { installedAsl: "0.1.0", theme, now: NOW, stamp: { omp: "19.8.0", asl: "0.1.0", tern: "1.0.7" }, driftVisible: false });
   assert.equal(lines.some((l) => l.includes("pins drift")), false);
 });
 
 test("pin drift window: no drift → never present regardless of window state", () => {
-  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" }, driftVisible: false });
+  const lines = renderRows(snap, { installedAsl: "0.1.0", theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" }, driftVisible: false });
   assert.equal(lines.some((l) => l.includes("pins drift")), false);
   assert.deepEqual(lines, EXPECTED_FULL);
 });
 
 test("accent wraps glyphs + labels only; values keep semantic tokens", () => {
   const A = (t: string): string => `[A:${t}:A]`;
-  const lines = renderRows(snap, { theme, now: NOW, accent: A, stamp: {} });
+  const lines = renderRows(snap, { installedAsl: "0.1.0", theme, now: NOW, accent: A, stamp: {} });
   assert.match(lines[0], /^ \[A:󰥔:A\] /);
   assert.match(lines[2], /\[A:REPO:A\] \x1b\[38;2;126;231;135m\$68\.36/);
   assert.match(lines[3], /^ \[A:󰚯:A\] \[A:zai:A\] /);
@@ -1035,7 +1035,7 @@ test("fixture migration: legacy rows, then revision-2 group only (baseline reade
   const raw = readFileSync(FIXTURE_PATH, "utf8");
   const parsed = JSON.parse(raw);
   const legacy = parseSnapshot(raw)!;
-  const legacyLines = renderRows(legacy, { theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" } });
+  const legacyLines = renderRows(legacy, { installedAsl: "0.1.0", theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" } });
   assert.deepEqual(legacyLines, EXPECTED_FULL);
   const migrated = structuredClone(parsed);
   delete migrated["asl/snapshot"].zai;
@@ -1048,7 +1048,7 @@ test("fixture migration: legacy rows, then revision-2 group only (baseline reade
   assert.equal(newSnap.updatedMs, legacy.updatedMs);
   assert.deepEqual(newSnap.money, legacy.money);
   assert.deepEqual(newSnap.deen, legacy.deen);
-  const newLines = renderRows(newSnap, { theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" } });
+  const newLines = renderRows(newSnap, { installedAsl: "0.1.0", theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" } });
   assert.match(newLines.join("\n"), /limited/);
   assert.doesNotMatch(newLines.join("\n"), /zai|GO/);
   // Baseline (de53f00) reader/renderer: no quota rows, unrelated rows unchanged.
@@ -1057,10 +1057,52 @@ test("fixture migration: legacy rows, then revision-2 group only (baseline reade
   const baseline = await import(baseDir + "/read.ts");
   const baselineRender = await import(baseDir + "/render.ts");
   const baseSnap = baseline.parseSnapshot(migratedJson)!;
-  const baseLines = baselineRender.renderRows(baseSnap, { theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" }, driftVisible: false });
+  const baseLines = baselineRender.renderRows(baseSnap, { installedAsl: "0.1.0", theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" }, driftVisible: false });
   assert.doesNotMatch(baseLines.join("\n"), /limited|quota/);
   assert.equal(baseLines[0], legacyLines[0]);
   assert.equal(baseLines[1], legacyLines[1]);
   assert.equal(baseLines[2], legacyLines[2]);
   assert.equal(baseLines.at(-1), legacyLines.at(-1));
+});
+
+// Restart hint (#72): the versions row is the process-lifetime stamp — after an
+// upgrade the stamp goes stale until restart. versionLine surfaces an
+// installed-version hint only when the RUNNING asl version is known; unknown
+// legs make no claim (mirrors driftLine).
+test("versionLine: stamp.asl stale vs installedAsl → dim restart hint after tern segment", () => {
+  const out = versionLine(theme, { omp: "19.9.1", asl: "0.2.41", tern: "1.0.7" }, null, "0.2.42")!;
+  assert.match(out, /\(asl 0\.2\.42 installed · restart to update\)/);
+  const hint = dim("(asl 0.2.42 installed · restart to update)");
+  assert.ok(out.includes(hint), "hint is dim-styled");
+  assert.ok(out.includes(dim("1.0.7") + sep + hint), "hint appended after tern segment");
+});
+
+test("versionLine: installedAsl matches stamp.asl → no hint", () => {
+  const base = versionLine(theme, { omp: "19.9.1", asl: "0.2.41", tern: "1.0.7" }, null);
+  const out = versionLine(theme, { omp: "19.9.1", asl: "0.2.41", tern: "1.0.7" }, null, "0.2.41")!;
+  assert.equal(out, base);
+  assert.doesNotMatch(out, /restart/);
+});
+
+test("versionLine: installedAsl null/undefined → no hint", () => {
+  const base = versionLine(theme, { omp: "19.9.1", asl: "0.2.41", tern: "1.0.7" }, null)!;
+  assert.equal(versionLine(theme, { omp: "19.9.1", asl: "0.2.41", tern: "1.0.7" }, null, null), base);
+  assert.equal(versionLine(theme, { omp: "19.9.1", asl: "0.2.41", tern: "1.0.7" }, null, undefined), base);
+});
+
+test("versionLine: stamp.asl unknown + installedAsl set → no hint (unknown leg makes no claim)", () => {
+  const out = versionLine(theme, { omp: "19.9.1", asl: null, tern: "1.0.7" }, null, "0.2.42")!;
+  assert.doesNotMatch(out, /restart/);
+});
+
+// Wiring coverage: renderRows WITHOUT an installedAsl override reads the real
+// installed version (fallback → installedAslVersion()), so a stamp whose asl
+// leg ≠ installed version renders the hint. Assert against the imported value
+// so this stays green regardless of the package version on disk.
+import { installedAslVersion } from "../src/versions.ts";
+test("renderRows: no installedAsl override → hint when stamp.asl differs from installed", () => {
+  const installed = installedAslVersion();
+  if (!installed || installed === "0.1.0") return; // nothing to contrast with on disk
+  const lines = renderRows(snap, { theme, now: NOW, stamp: { omp: "19.9.1", asl: "0.1.0", tern: "1.0.7" } });
+  assert.match(lines.at(-1)!, new RegExp(`\\(asl ${installed.replaceAll(".", "\\.")} installed · restart to update\\)`));
 });

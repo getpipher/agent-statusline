@@ -15,7 +15,7 @@ import { formatGregorian, formatReset, formatResetAbs, formatWeekday } from "./f
 import type { AccentFn, SessionAccentInputs } from "./accent.ts";
 import type { AslDeen, AslMoneyWindow, AslProvider, AslQuotaGroup, AslQuotaLimit, AslSnapshot, AslWindow } from "./read.ts";
 import { OMP_PIN, TERN_PIN } from "./pins.ts";
-import { pinDrift } from "./versions.ts";
+import { pinDrift, installedAslVersion } from "./versions.ts";
 
 // v0.3.0 token volumes per window — RECTOR's `(138.2M)` dim parens after each $.
 // (Copied from omp-statusline src/index.ts fmtTokens.)
@@ -318,12 +318,18 @@ export interface VersionStamp {
 // Segments whose version is unavailable are omitted — never rendered as a
 // placeholder lie. Returns null when NO version is known (same contract as
 // omp-statusline versionLine).
-export function versionLine(theme: SlTheme, stamp: VersionStamp, accent: AccentFn | null): string | null {
+export function versionLine(theme: SlTheme, stamp: VersionStamp, accent: AccentFn | null, installedAsl?: string | null): string | null {
   const glyph = accent ?? ((t: string) => theme.fg("dim", t));
   const parts: string[] = [];
   if (stamp.omp) parts.push(`${glyph("omp")} ${theme.fg("dim", stamp.omp)}`);
   if (stamp.asl) parts.push(`${glyph("asl")} ${theme.fg("dim", stamp.asl)}`);
   if (stamp.tern) parts.push(`${glyph("tern")} ${theme.fg("dim", stamp.tern)}`);
+  // Restart hint (#72): the stamp is process-lifetime; only claim staleness when
+  // BOTH the running and installed versions are known (unknown leg makes no
+  // claim, mirroring driftLine).
+  if (stamp.asl && installedAsl && installedAsl !== stamp.asl) {
+    parts.push(theme.fg("dim", `(asl ${installedAsl} installed · restart to update)`));
+  }
   if (parts.length === 0) return null;
   return ` ${glyph("󰚦")} ${parts.join(theme.fg("dim", " · "))}`;
 }
@@ -351,6 +357,9 @@ export interface RenderEnv {
   // Absent → all on, so direct callers and old call sites keep full rotation.
   rotate?: RotateConfig;
   stamp?: VersionStamp;
+  // Restart-hint override: the INSTALLED asl version. Absent → read fresh from
+  // package.json (60 s TTL); tests pin installed === running to keep rows stable.
+  installedAsl?: string | null;
   accent?: AccentFn | null;
   escalateMinutes?: number;
   // Basename of the current omp pane's cwd — selects that repo's byRepo bucket.
@@ -535,7 +544,7 @@ export function renderRows(snap: AslSnapshot, env: RenderEnv): string[] {
     if (groups.length > 0) lines.push(...groups[currentGroupIndex(now, keys)]);
   }
   if (env.stamp) {
-    const version = versionLine(theme, env.stamp, accent);
+    const version = versionLine(theme, env.stamp, accent, env.installedAsl !== undefined ? env.installedAsl : installedAslVersion());
     if (version) lines.push(version);
     if (env.driftVisible !== false) {
       const drift = driftLine(theme, env.stamp);
