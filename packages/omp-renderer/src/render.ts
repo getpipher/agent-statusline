@@ -410,7 +410,9 @@ function previousCalendarStartMs(resetMs: number): number {
 function limitSeg(theme: SlTheme, l: AslQuotaLimit, now: number, provider?: string): string {
   const label = l.label; // aliased by Task 3; windowLabel is raw source text, never display
   const hasUsage = l.usagePct !== undefined;
-  const hasInterval = l.durationMs !== undefined && l.durationMs > 0 && l.resetMs !== undefined
+  // stencil:30d is a rolling trailing-30d media budget: resetMs − durationMs
+  // is a reset boundary, not a usage epoch, so elapsed/pace would be wrong.
+  const hasInterval = l.id !== "stencil:30d" && l.durationMs !== undefined && l.durationMs > 0 && l.resetMs !== undefined
     && l.resetMs - l.durationMs <= now && now < l.resetMs;
   // Display-only estimate for GO's monthly limit when no real duration is
   // supplied: same UTC day in the prior month, clamped to that month's length.
