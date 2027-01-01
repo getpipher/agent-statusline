@@ -998,32 +998,7 @@ test("mirror: GO MONTH uses the supplied 28- or 31-day duration for elapsed and 
   assert.ok(exact.includes(warn("1h 12m over")));
 });
 
-function stencilQuotaRow(limit: Record<string, unknown>): string {
-  const snapshot = mkQuotaSnap({ revision: 2, state: "ok", groups: [{
-    provider: "stencil", handle: "h1", name: "stencil", availability: "fresh", fetchedAt: NOW,
-    limits: [{ id: "stencil:30d", label: "omp pass media", status: "ok", usagePct: 34, durationMs: 2_592_000_000, resetMs: NOW + 2_592_000_000, ...limit }],
-  }] });
-  resetRotationState();
-  return renderRows(snapshot, { theme: { fg: (_: string, text: string) => text }, now: NOW })
-    .find((line) => line.includes("34%")) ?? "";
-}
-
-test("mirror: stencil:30d renders usage-only — no elapsed suffix or pace", () => {
-  const row = stencilQuotaRow({});
-  assert.match(row, /omp pass media 34%/);
-  assert.match(row, /30d 0h/); // reset countdown stays
-  assert.doesNotMatch(row, /\/\d+%/);
-  assert.doesNotMatch(row, /under|over/);
-});
-
-test("mirror: anchored stencil:7d still renders elapsed and pace", () => {
-  const row = stencilQuotaRow({ id: "stencil:7d", label: "omp pass", durationMs: 604_800_000, resetMs: NOW + 2 * 86_400_000 });
-  // elapsed = (now − (reset − duration)) / duration = 5d / 7d → 71%
-  assert.match(row, /omp pass 34%\/71%/);
-  assert.match(row, /under|over/);
-});
 test("mirror: stale/ambiguous degraded, persisted off and explicit re-enable via rotateSubs", () => {
-
   const g = [{ provider: "xai-oauth", handle: "h", name: "xai", availability: "ambiguous", fetchedAt: NOW, limits: [] }];
   resetRotationState();
   const out = renderRows(mkQuotaSnap({ revision: 2, state: "ok", groups: g }), { theme, now: NOW }).join("\n");

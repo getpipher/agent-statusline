@@ -238,13 +238,4 @@ assert(Q.displayLabel("opencode-go", "GO #2") == "GO #2")
 assert(Q.displayLabel("opencode-go", "opencode-go") == "GO")
 assert(Q.displayLabel("stencil") == "stencil")
 assert(Q.displayLabel("unknown") == "unknown")
--- stencil:30d is a rolling trailing-30d budget: resetMs-durationMs is a
--- reset boundary, not a usage epoch, so M.view must not derive elapsed/pace.
-local media = Q.view({id="stencil:30d",label="Media",status="ok",usagePct=34,durationMs=2592000000,resetMs=t+2592000000}, t)
-assert(media ~= nil and media.usagePct == 34 and media.durationMs == 2592000000 and media.resetMs == t+2592000000)
-assert(media.elapsedPct == nil and media.paceOverSec == nil, "stencil:30d must not carry elapsedPct/paceOverSec")
--- Anchored control: elapsed/pace still computed when resetMs is far from
--- fetchedAt+durationMs (window genuinely started in the past).
-local anchored = Q.view({id="stencil:7d",label="Weekly",status="ok",usagePct=50,durationMs=604800000,resetMs=t+86400000}, t)
-assert(anchored ~= nil and type(anchored.elapsedPct) == "number" and type(anchored.paceOverSec) == "number")
 print("quota-groups: ok")

@@ -49,9 +49,7 @@ function M.view(limit: any, nowMs: number): any
 	for _, k in ipairs({ "status", "windowId", "windowLabel", "usagePct", "durationMs", "resetMs" }) do
 		if limit[k] ~= nil then v[k] = limit[k] end
 	end
-	-- stencil:30d is a rolling trailing-30d budget: resetMs - durationMs is a
-	-- reset boundary, not a usage epoch, so elapsed/pace would be misleading.
-	if limit.id ~= "stencil:30d" and limit.durationMs ~= nil and limit.durationMs > 0 and limit.resetMs ~= nil then
+	if limit.durationMs ~= nil and limit.durationMs > 0 and limit.resetMs ~= nil then
 		local start = limit.resetMs - limit.durationMs
 		if start <= nowMs and nowMs < limit.resetMs then
 			local elapsed = 100 * (nowMs - start) / limit.durationMs
