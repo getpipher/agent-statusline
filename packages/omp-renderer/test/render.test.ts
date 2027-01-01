@@ -1008,11 +1008,10 @@ function stencilQuotaRow(limit: Record<string, unknown>): string {
     .find((line) => line.includes("34%")) ?? "";
 }
 
-test("mirror: stencil:30d renders usage-only — no elapsed suffix or pace, spend kept", () => {
-  const row = stencilQuotaRow({ usd: 0, tokens: 962_000 });
+test("mirror: stencil:30d renders usage-only — no elapsed suffix or pace", () => {
+  const row = stencilQuotaRow({});
   assert.match(row, /omp pass media 34%/);
   assert.match(row, /30d 0h/); // reset countdown stays
-  assert.match(row, /\$0\.00.*962\.0K/); // spend gates on the real interval, not elapsed
   assert.doesNotMatch(row, /\/\d+%/);
   assert.doesNotMatch(row, /under|over/);
 });

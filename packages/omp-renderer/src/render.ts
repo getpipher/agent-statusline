@@ -410,13 +410,10 @@ function previousCalendarStartMs(resetMs: number): number {
 function limitSeg(theme: SlTheme, l: AslQuotaLimit, now: number, provider?: string): string {
   const label = l.label; // aliased by Task 3; windowLabel is raw source text, never display
   const hasUsage = l.usagePct !== undefined;
-  // Real interval: a duration+reset pair that can anchor a window start.
-  // Spend (\$ / tokens) gates on this. stencil:30d is a rolling trailing-30d
-  // media budget: resetMs − durationMs is a reset boundary, not a usage
-  // epoch, so elapsed/pace must not derive from it — but spend still does.
-  const hasRealInterval = l.durationMs !== undefined && l.durationMs > 0 && l.resetMs !== undefined
+  // stencil:30d is a rolling trailing-30d media budget: resetMs − durationMs
+  // is a reset boundary, not a usage epoch, so elapsed/pace would be wrong.
+  const hasInterval = l.id !== "stencil:30d" && l.durationMs !== undefined && l.durationMs > 0 && l.resetMs !== undefined
     && l.resetMs - l.durationMs <= now && now < l.resetMs;
-  const hasInterval = l.id !== "stencil:30d" && hasRealInterval;
   // Display-only estimate for GO's monthly limit when no real duration is
   // supplied: same UTC day in the prior month, clamped to that month's length.
   // Never unlocks spend — spend stays gated on the real interval above.
@@ -447,7 +444,7 @@ function limitSeg(theme: SlTheme, l: AslQuotaLimit, now: number, provider?: stri
   } else {
     parts.push(theme.fg("dim", label));
   }
-  if (hasUsage && hasRealInterval && l.usd !== undefined) {
+  if (hasUsage && hasInterval && l.usd !== undefined) {
     parts.push(theme.fg("dim", " · "), theme.fg("success", `$${l.usd.toFixed(2)}`));
     if (l.tokens !== undefined) parts.push(theme.fg("dim", ` ${fmtTokens(l.tokens)}`));
   }
