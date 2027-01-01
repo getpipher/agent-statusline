@@ -8,8 +8,8 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 
 | Surface | Version | Source of truth | How it ships |
 |---|---|---|---|
-| omp renderer (`asl` in omp pane) | **0.2.43** (PREPARED — bump only, not yet tagged) | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
-| Tern plugin (`asl` in Tern panel) | **0.2.43** (PREPARED — bump only, not yet tagged) | `plugin.toml:4` + `host.luau` (`PLUGIN_VERSION`) | Frozen tagged snapshot — `scripts/deploy-tern.sh` cuts `agent-statusline-<ver>` from the `v<ver>` tag; **not** in the npm tarball |
+| omp renderer (`asl` in omp pane) | **0.2.43** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
+| Tern plugin (`asl` in Tern panel) | **0.2.43** | `plugin.toml:4` + `host.luau` (`PLUGIN_VERSION`) | Frozen tagged snapshot — `scripts/deploy-tern.sh` cuts `agent-statusline-<ver>` from the `v<ver>` tag; **not** in the npm tarball |
 | Repo root package | 0.1.0 (dead) | `package.json` (`"private"`) | Never published; ignore |
 
 
@@ -20,7 +20,7 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 
 **Status 2026-12-27: 0.2.38 RELEASED — hide-`degraded` fix (PR #60, merge `d3eff7a`) rides this tag; lockstep bump only, no re-pin; pins stay omp 19.8.14 / Tern 1.0.5. Release run 52135880036 passed on the tagged commit (tag guard ✓, pins freshness ✓, Publish ✓); npm 0.2.38 resolved with `dist.attestations` provenance present.**
 
-**Status 2026-12-31: 0.2.43 PREPARED — lockstep bump only (renderer package.json, plugin.toml, host.luau), no re-pin; pins stay omp 19.9.1 / Tern 1.0.7. Carries PR #74 (merge `b41c87f`, closes #70): same-day legacy deen positive tests, both surfaces. Tag + release pending.**
+**Status 2026-12-31: 0.2.43 RELEASED — signed annotated tag `v0.2.43` (tag object `f9534b3`) on merge `d4be8a0` (PR #78); lockstep bump only, no re-pin; pins stay omp 19.9.1 / Tern 1.0.7. Carries PR #74 (merge `b41c87f`, closes #70): same-day legacy deen positive tests on both surfaces. Release run 53073582676 passed (tag guard ✓, pins freshness ✓, Publish ✓); npm latest `0.2.43` resolved (~90 s lag). `omp plugin install @getpipher/agent-statusline@0.2.43 --force` + doctor 4 ok / 0 warnings / 0 errors, installed src byte-identical to tag; `deploy-tern.sh 0.2.43` reloaded (banner 0.2.43, snapshot byte-identical), `check-pins.sh` all OK. Live kv snapshot fresh with quota + deen. Headless stamp legs did not capture the interactive widget (harness limitation, as on 0.2.42). Rollout: existing panes pick up the renderer on next restart.**
 
 **Status 2026-12-31: 0.2.42 RELEASED — signed annotated tag `v0.2.42` (tag object `01d42ea9c0`) on `6c86f20602`; lockstep bump only, no re-pin; pins stay omp 19.9.1 / Tern 1.0.7. PR #73 (closes #72) adds a restart hint for stale renderer stamps. Release run 52961667510 passed (tag guard ✓, Publish ✓); npm latest `0.2.42` resolved with SLSA provenance, tarball HTTP 200. `omp plugin doctor` 4 ok / 0 warnings / 0 errors, installed src byte-identical to tag; stamp legs baseline/mismatch/at-pin pass; `deploy-tern.sh 0.2.42` reloaded, snapshot byte-identical to tag, `check-pins.sh` all OK. Fresh pane: `asl 0.2.42` stamp, drift 0, no hint (installed == running), GO MONTH `~` markers live. Rollout: existing panes keep their stamp until restart — the new hint now tells them.**
 
