@@ -8,8 +8,8 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 
 | Surface | Version | Source of truth | How it ships |
 |---|---|---|---|
-| omp renderer (`asl` in omp pane) | **0.2.44** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
-| Tern plugin (`asl` in Tern panel) | **0.2.44** | `plugin.toml:4` + `host.luau` (`PLUGIN_VERSION`) | Frozen tagged snapshot — `scripts/deploy-tern.sh` cuts `agent-statusline-<ver>` from the `v<ver>` tag; **not** in the npm tarball |
+| omp renderer (`asl` in omp pane) | **0.2.45** | `packages/omp-renderer/package.json:3` | npm `@getpipher/agent-statusline`, tag-gated: `.github/workflows/release.yml` tag guard asserts tag == renderer == `plugin.toml` == `host.luau` `PLUGIN_VERSION` (lockstep, 2026-12-15) |
+| Tern plugin (`asl` in Tern panel) | **0.2.45** | `plugin.toml:4` + `host.luau` (`PLUGIN_VERSION`) | Frozen tagged snapshot — `scripts/deploy-tern.sh` cuts `agent-statusline-<ver>` from the `v<ver>` tag; **not** in the npm tarball |
 | Repo root package | 0.1.0 (dead) | `package.json` (`"private"`) | Never published; ignore |
 
 
@@ -19,6 +19,8 @@ Dates are local (+0700) unless noted. No secret values belong in this file.
 **Status 2026-12-27: 0.2.37 RELEASED — hide-`ok` quota status fix (PR #59, `d4af662`) rides this tag; lockstep bump only, no re-pin; pins stay omp 19.8.14 / Tern 1.0.5. Release run 52132960482 passed on the tagged commit (tag guard ✓, pins freshness ✓, Publish ✓); npm 0.2.37 resolved with `dist.attestations` provenance present.**
 
 **Status 2026-12-27: 0.2.38 RELEASED — hide-`degraded` fix (PR #60, merge `d3eff7a`) rides this tag; lockstep bump only, no re-pin; pins stay omp 19.8.14 / Tern 1.0.5. Release run 52135880036 passed on the tagged commit (tag guard ✓, pins freshness ✓, Publish ✓); npm 0.2.38 resolved with `dist.attestations` provenance present.**
+
+**Status 2027-01-02: 0.2.45 PREPARED — lockstep bump only, no re-pin; pins stay omp 19.9.2 / Tern 1.0.8. Carries the quota fix: stencil:30d aliases to 30DAY (was raw 'omp pass media') and the identical-triple xai credits/build dedup (PR pending, merge SHA pending).**
 
 **Status 2027-01-02: 0.2.44 RELEASED — signed annotated tag `v0.2.44` (tag object `d0545eb03260373d006ab29df9ccb5319a46d491`) on merge `4f4b0895c7175f563f9859c1e2720d87a5d59fa8` (PR #79); re-pin omp 19.9.1 → 19.9.2 and Tern 1.0.7 → 1.0.8 (omp COMPATIBLE, Tern COMPATIBLE WITH FIX: regenerated defs + `tern.fs.write`/`tern.fs.remove` awaitable adaptation in `lib/bridge.luau`); commits `3a902a7` (re-pin + bump + bridge fix) + `c5c4efe` (harness stub + nil-cx guards); pins omp 19.9.2 / Tern 1.0.8; lockstep bump only beyond the re-pin. Release run 53227784391 passed; npm `@getpipher/agent-statusline@0.2.44` resolved with SLSA provenance (integrity `sha512-PcIb5mfVhGfES/R31i/72rB+cIIiREnG7isduhQQvuQMBe6ECQWm2o/7jbtWNmQ9wZss3sTJYYAGNDBuKcaRow==`, tarball HTTP 200). `omp plugin install --force` + doctor 4 ok / 0 warnings / 0 errors, installed src byte-identical to tag; `deploy-tern.sh 0.2.44` OK (`.path` → `agent-statusline-0.2.44`, plugin list Ready), `check-pins.sh` all OK. Live proof: baseline PASS (`omp 19.9.2 · asl 0.2.44 · tern 1.0.8`, drift 0), mismatch PASS (drift row shown then expired ~90 s), at-pin PASS (drift 0 after ≥75 s). Rollout: running omp/Tern sessions need restart to pick up the new renderer/snapshot; compatible-patch exception — snapshot schema unchanged, deploy before all readers restart is acceptable.**
 
