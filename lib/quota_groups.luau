@@ -8,7 +8,7 @@ local LEGACY = { zai = "rotZai", ["opencode-go"] = "rotOpen", ["openai-codex"] =
 local ALIAS: {[string]: string} = {
 	["zai:credits:5h"] = "5hrs", ["zai:credits:1w"] = "7DAY",
 	["openai-codex:primary"] = "5hrs", ["openai-codex:secondary"] = "7DAY",
-	["stencil:5h"] = "5hrs", ["stencil:7d"] = "7DAY",
+	["stencil:5h"] = "5hrs", ["stencil:7d"] = "7DAY", ["stencil:30d"] = "30DAY",
 	["opencode-go:rolling-5h"] = "5hrs", ["opencode-go:weekly"] = "7DAY", ["opencode-go:monthly"] = "MONTH",
 	["rolling-5h"] = "5hrs", ["weekly"] = "7DAY", ["monthly"] = "MONTH",
 	["xai-oauth:credits:1w"] = "credits", ["xai-oauth:product:grokbuild:1w"] = "build", ["xai-oauth:product:grokchat:1w"] = "chat",
@@ -17,13 +17,31 @@ local ALIAS: {[string]: string} = {
 local RANK: {[string]: {[string]: number}} = {
 	zai = { ["zai:credits:5h"] = 1, ["zai:credits:1w"] = 2 },
 	["openai-codex"] = { ["openai-codex:primary"] = 1, ["openai-codex:secondary"] = 2 },
-	stencil = { ["stencil:5h"] = 1, ["stencil:7d"] = 2 },
+	stencil = { ["stencil:5h"] = 1, ["stencil:7d"] = 2, ["stencil:30d"] = 3 },
 	["opencode-go"] = { ["rolling-5h"] = 1, ["weekly"] = 2, ["monthly"] = 3 },
 	["xai-oauth"] = { ["xai-oauth:credits:1w"] = 1, ["xai-oauth:product:grokbuild:1w"] = 2, ["xai-oauth:product:grokchat:1w"] = 3 },
 }
 
 local function aliasLabel(id: string, label: string): string
 	return ALIAS[id] or label
+end
+
+-- Drop grokbuild only when credits shares its weekly window exactly on
+-- usagePct/resetMs/durationMs (all present on both); any divergence or
+-- missing field keeps both. Preserves order of remaining limits.
+local function dedupXaiBuild(nl: any): any
+	local credits: any, build: any
+	for _, v in ipairs(nl) do
+		if v.id == "xai-oauth:credits:1w" then credits = v
+		elseif v.id == "xai-oauth:product:grokbuild:1w" then build = v end
+	end
+	if credits == nil or build == nil then return nl end
+	if credits.usagePct == nil or credits.resetMs == nil or credits.durationMs == nil then return nl end
+	if build.usagePct == nil or build.resetMs == nil or build.durationMs == nil then return nl end
+	if credits.usagePct ~= build.usagePct or credits.resetMs ~= build.resetMs or credits.durationMs ~= build.durationMs then return nl end
+	local out = {}
+	for _, v in ipairs(nl) do if v ~= build then out[#out + 1] = v end end
+	return out
 end
 
 local DISPLAY_ALIAS: {[string]: string} = { ["opencode-go"] = "GO", ["openai-codex"] = "codex", ["xai-oauth"] = "xai" }
@@ -92,10 +110,18 @@ local function normViewed(provider: string, limits: any, nowMs: number): string
 	local arr = {}
 	for _, l in ipairs(limits or {}) do
 		local v = M.view(l, nowMs)
-		if v then table.insert(arr, table.concat({ v.id or "", v.status or "", tostring(v.usagePct), tostring(v.durationMs), tostring(v.resetMs) }, "\1")) end
+		if v then table.insert(arr, v) end
 	end
-	table.sort(arr)
-	return table.concat(arr, "\2")
+	table.sort(arr, function(a: any, b: any) local ra, rb = limitRank(provider, a.id), limitRank(provider, b.id) if ra ~= rb then return ra < rb end return a.id < b.id end)
+	-- Dedup before normalizing so a raw (3-entry) report compares equal
+	-- to its deduped stored form (2 entries), preventing phantom
+	-- equal-time quarantines for identical-triple credits/build.
+	local normed = {}
+	for _, v in ipairs(dedupXaiBuild(arr)) do
+		table.insert(normed, table.concat({ v.id or "", v.status or "", tostring(v.usagePct), tostring(v.durationMs), tostring(v.resetMs) }, "\1"))
+	end
+	table.sort(normed)
+	return table.concat(normed, "\2")
 end
 
 function M.reconcile(previous: any, envelope: any, nowMs: number): any
@@ -188,7 +214,7 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 			local nl = {}
 			for _, l in ipairs(limits or {}) do local v = M.view(l, nowMs) if v then nl[#nl + 1] = v end end
 			table.sort(nl, function(a, b) local ra, rb = limitRank(provider, a.id), limitRank(provider, b.id) if ra ~= rb then return ra < rb end return a.id < b.id end)
-			return nl
+			return dedupXaiBuild(nl)
 		end
 		for _, rep in ipairs(envelope.reports or {}) do
 			local key = rep.provider .. "\0" .. rep.handle
@@ -278,7 +304,7 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 						local matches = stored ~= nil and normViewed(rep.provider, nl, nowMs) == normViewed(rep.provider, stored, nowMs)
 						st._ambiguous[key] = nil; st._rawLimits[key] = nil
 						if matches then
-							existing.limits = nl
+							existing.limits = dedupXaiBuild(nl)
 							existing.availability = ageAvail(existing.fetchedAt)
 							markUnsafe(rep.provider)
 						else
@@ -328,7 +354,7 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 						return a.id < b.id
 					end)
 					existing.fetchedAt = rep.fetchedAt
-					existing.limits = nl
+					existing.limits = dedupXaiBuild(nl)
 					existing.availability = ageAvail(rep.fetchedAt)
 					present[key] = true
 				end
@@ -364,7 +390,7 @@ function M.reconcile(previous: any, envelope: any, nowMs: number): any
 						st._retired[key] = nil
 						markUnsafe(rep.provider)
 					end
-					local g = { provider = rep.provider, handle = rep.handle, fetchedAt = rep.fetchedAt, limits = nl, availability = ageAvail(rep.fetchedAt) }
+					local g = { provider = rep.provider, handle = rep.handle, fetchedAt = rep.fetchedAt, limits = dedupXaiBuild(nl), availability = ageAvail(rep.fetchedAt) }
 					groups[#groups + 1] = g
 					byKey[key] = g
 					present[key] = true
