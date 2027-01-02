@@ -37,7 +37,7 @@ local ternMock = {
     return nil end, set = function(k, v) kvLog[#kvLog + 1] = "set:" .. k; return true end },
   fs = {
     read = function(p, ...) opened[#opened + 1] = p; return files[p] end,
-    write = function(p, ...) written[#written + 1] = p; files[p] = (...); return true end,
+    write = function(p, ...) local contents = (...); written[#written + 1] = p; files[p] = contents; return { next = function(_, fn) fn(nil, nil, mockCx()) end } end,
   },
   json = { array = function(t) return t or {} end, decode = function() return {} end, null = {},
   encode = function(v, _pretty) lastEncoded = v; return '{"encoded":true}' end },

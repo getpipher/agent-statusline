@@ -350,7 +350,7 @@ tern.chrome.widget("quota", {
 tern.on("widget_action", function(ev, cx)
 	if type(ev) == "table" and ev.widget == "quota" and ev.act == "refresh" then
 		bridge.requestRefresh(function(landed, cx1)
-			if not landed then
+			if cx1 ~= nil and not landed then
 				cx1:toast("error", "Refresh request failed — no channel landed")
 			end
 		end)
@@ -380,10 +380,12 @@ tern.command({
 	title = "Refresh",
 	run = function(cx)
 		bridge.requestRefresh(function(landed, cx1)
-			if landed then
-				cx1:toast("info", "Local reread requested — quotas re-read from omp reports, not re-fetched upstream")
-			else
-				cx1:toast("error", "Refresh request failed — no channel landed")
+			if cx1 ~= nil then
+				if landed then
+					cx1:toast("info", "Local reread requested — quotas re-read from omp reports, not re-fetched upstream")
+				else
+					cx1:toast("error", "Refresh request failed — no channel landed")
+				end
 			end
 		end)
 	end,
@@ -415,13 +417,15 @@ tern.command({
 					return
 				end
 				bridge.storeConfig(cfg, function(landed, cx1)
-					if landed then
-						cx1:toast("success", key .. " = " .. value)
-					else
-						cx1:toast("error", "Config storage failed — no channel landed")
+					if cx1 ~= nil then
+						if landed then
+							cx1:toast("success", key .. " = " .. value)
+						else
+							cx1:toast("error", "Config storage failed — no channel landed")
+						end
 					end
 					bridge.requestRefresh(function(refreshed, cx2)
-						if not refreshed then
+						if cx2 ~= nil and not refreshed then
 							cx2:toast("error", "Refresh request failed — no channel landed")
 						end
 					end)
@@ -453,7 +457,9 @@ tern.command({
 				local cfg: any = bridge.readConfig()
 				local merged = quotaView.merge(cfg, answers)
 				bridge.storeConfig(merged, function(landed, cx1)
-					if landed then cx1:toast("success", "Rotation updated") else cx1:toast("error", "Rotate storage failed — no channel landed") end
+					if cx1 ~= nil then
+						if landed then cx1:toast("success", "Rotation updated") else cx1:toast("error", "Rotate storage failed — no channel landed") end
+					end
 				end)
 				return
 			end
