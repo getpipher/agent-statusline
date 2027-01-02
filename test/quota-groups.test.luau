@@ -262,12 +262,18 @@ assert(#buildOnly == 1 and buildOnly[1].id == "xai-oauth:product:grokbuild:1w")
 -- (f) build missing usagePct while credits complete: build kept
 local missing = xaiLimits({xlim("xai-oauth:credits:1w",100,t+10000,2592000000), {id="xai-oauth:product:grokbuild:1w",label="build",status="ok",resetMs=t+10000,durationMs=2592000000}})
 assert(#missing == 2)
--- stencil:30d aliases to 30DAY and orders after 7DAY
+-- stencil:30d aliases to 30D MEDIA and orders after 7DAY
 local stencil = Q.reconcile(nil,{state="ok",complete=true,reports={{provider="stencil",handle="s",fetchedAt=t,limits={
   {id="stencil:30d",label="omp pass media",status="ok",resetMs=t+2592000000,durationMs=2592000000},
   {id="stencil:7d",label="week",status="ok",resetMs=t+500},
   {id="stencil:5h",label="day",status="ok",resetMs=t+500},
 }}}},t)
-assert(stencil.quota.groups[1].limits[2].label == "7DAY" and stencil.quota.groups[1].limits[3].label == "30DAY")
-assert(Q.view({id="stencil:30d",label="omp pass media",status="ok",resetMs=t+2592000000,durationMs=2592000000},t).label == "30DAY")
+assert(stencil.quota.groups[1].limits[2].label == "7DAY" and stencil.quota.groups[1].limits[3].label == "30D MEDIA")
+assert(Q.view({id="stencil:30d",label="omp pass media",status="ok",resetMs=t+2592000000,durationMs=2592000000,usagePct=34},t).label == "30D MEDIA")
+-- media pool: no elapsedPct/paceOverSec, other fields copy through
+local media = Q.view({id="stencil:30d",label="omp pass media",status="ok",resetMs=t+2592000000,durationMs=2592000000,usagePct=34},t)
+assert(media.elapsedPct == nil and media.paceOverSec == nil and media.usagePct == 34 and media.durationMs == 2592000000 and media.resetMs == t+2592000000 and media.status == "ok")
+-- 7d with same shape still gets pace fields
+local week = Q.view({id="stencil:7d",label="week",status="ok",resetMs=t+2592000000,durationMs=2592000000,usagePct=34},t)
+assert(week.elapsedPct ~= nil and week.paceOverSec ~= nil)
 print("quota-groups: ok")

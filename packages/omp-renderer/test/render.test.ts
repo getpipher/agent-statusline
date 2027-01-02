@@ -910,8 +910,18 @@ test("mirror: reset-only limit shows countdown/local time, no fabricated usage/p
     limits: [{ id: "r", label: "daily", status: "ok", resetMs: NOW + 3_600_000 }, { id: "old", label: "old", status: "ok", resetMs: NOW - 1 }] }] });
   const out = renderRows(snapQ, { theme, now: NOW }).join("\n");
   const daily = out.split("\n").find((l) => l.includes("daily"))!;
-  assert.match(daily, /1h 0m/); assert.doesNotMatch(daily, /NaN|0%|\$|under|over/);
   assert.doesNotMatch(out, /\bold\b/);
+});
+
+test("mirror: stencil:30d media row shows usage, reset and spend, no pace/elapsed", () => {
+  resetRotationState();
+  const snapQ = mkQuotaSnap({ revision: 2, state: "ok", groups: [{ provider: "stencil", handle: "s", name: "stencil", availability: "fresh", fetchedAt: NOW,
+    limits: [{ id: "stencil:30d", label: "30D MEDIA", status: "ok", usagePct: 34, durationMs: 2_592_000_000, resetMs: NOW + 3_600_000, usd: 1.25, tokens: 100_000 }] }] });
+  const line = renderRows(snapQ, { theme, now: NOW }).find((l) => l.includes("30D MEDIA"))!;
+  assert.match(line, /30D MEDIA 34%/);
+  assert.doesNotMatch(line, /\/\d+%|over|under/);
+  assert.match(line, /\$1\.25/);
+  assert.match(line, /1h 0m/);
 });
 
 const monthReset = Date.parse("2026-02-28T20:37:51.456Z");

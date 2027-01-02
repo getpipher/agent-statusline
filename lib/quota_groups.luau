@@ -8,7 +8,7 @@ local LEGACY = { zai = "rotZai", ["opencode-go"] = "rotOpen", ["openai-codex"] =
 local ALIAS: {[string]: string} = {
 	["zai:credits:5h"] = "5hrs", ["zai:credits:1w"] = "7DAY",
 	["openai-codex:primary"] = "5hrs", ["openai-codex:secondary"] = "7DAY",
-	["stencil:5h"] = "5hrs", ["stencil:7d"] = "7DAY", ["stencil:30d"] = "30DAY",
+	["stencil:5h"] = "5hrs", ["stencil:7d"] = "7DAY", ["stencil:30d"] = "30D MEDIA",
 	["opencode-go:rolling-5h"] = "5hrs", ["opencode-go:weekly"] = "7DAY", ["opencode-go:monthly"] = "MONTH",
 	["rolling-5h"] = "5hrs", ["weekly"] = "7DAY", ["monthly"] = "MONTH",
 	["xai-oauth:credits:1w"] = "credits", ["xai-oauth:product:grokbuild:1w"] = "build", ["xai-oauth:product:grokchat:1w"] = "chat",
@@ -67,7 +67,7 @@ function M.view(limit: any, nowMs: number): any
 	for _, k in ipairs({ "status", "windowId", "windowLabel", "usagePct", "durationMs", "resetMs" }) do
 		if limit[k] ~= nil then v[k] = limit[k] end
 	end
-	if limit.durationMs ~= nil and limit.durationMs > 0 and limit.resetMs ~= nil then
+	if limit.durationMs ~= nil and limit.durationMs > 0 and limit.resetMs ~= nil and limit.id ~= "stencil:30d" then
 		local start = limit.resetMs - limit.durationMs
 		if start <= nowMs and nowMs < limit.resetMs then
 			local elapsed = 100 * (nowMs - start) / limit.durationMs

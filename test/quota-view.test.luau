@@ -171,6 +171,17 @@ local zf = v.frame({ revision = 2, state = "ok", groups = {{ provider = "zai", h
 assert(zf.turns[1].bar.heat == "error" and zf.turns[1].rows[1].cost.usd == 4.25)
 assert(zf.turns[1].rows[1].pace ~= nil)
 
+-- stencil:30d media row: label 30D MEDIA, no pace (elapsed suppressed via M.view), spend + reset kept.
+local mD = 2592000000
+local mDGroup = { provider = "stencil", handle = "h", name = "stencil", fetchedAt = 1000, availability = "fresh",
+	limits = { lim("stencil:30d", "omp pass media", 34, 1000 + mD, { durationMs = mD, usd = 0.11, tokens = 3700000000 }) } }
+local mf = v.frame({ revision = 2, state = "ok", groups = { mDGroup } }, {}, 1000)
+assert(#mf.turns == 1 and #mf.turns[1].rows == 1)
+local mrow = mf.turns[1].rows[1]
+assert(mrow.label == "30D MEDIA" and mrow.usage == 34)
+assert(mrow.pace == nil and mrow.heat == nil)
+assert(mrow.reset ~= nil and mrow.cost ~= nil and mrow.cost.usd == 0.11 and mrow.cost.tokens == 3700000000)
+
 -- selectTurn: reorder retains handle until advance; removal falls back; zero choices.
 local turns = { { handle = "a" }, { handle = "b" }, { handle = "c" } }
 assert(v.selectTurn(turns, "b", false) == turns[2])
