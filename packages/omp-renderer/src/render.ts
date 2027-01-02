@@ -422,7 +422,7 @@ function limitSeg(theme: SlTheme, l: AslQuotaLimit, now: number, provider?: stri
   const estimated = estimatedStartMs !== undefined && estimatedStartMs <= now && now < l.resetMs!;
   const effectiveDurationMs = hasInterval ? l.durationMs! : estimated ? l.resetMs! - estimatedStartMs! : undefined;
   const hasElapsed = effectiveDurationMs !== undefined && effectiveDurationMs > 0 && l.resetMs !== undefined
-    && l.resetMs - effectiveDurationMs <= now && now < l.resetMs;
+    && l.resetMs - effectiveDurationMs <= now && now < l.resetMs && l.id !== "stencil:30d";
   const parts: string[] = [];
   let pace: { text: string; token: string } | null = null;
   if (hasUsage) {
