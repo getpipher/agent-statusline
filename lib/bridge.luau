@@ -6,6 +6,9 @@
 -- landing via window kv, while asl/keys (lib/keys.luau) has not. So both
 -- commands ALSO write a read-back-verified file in <tern.plugin.data>
 -- (the dir holding kv.json), which remains the load-bearing channel.
+-- tern.fs.write is async: settlement and the read-back happen in its
+-- :next callback, so both writers report via a done callback instead of
+-- returning a verdict.
 -- Config reads that file first so stale kv cannot mask newer values;
 -- refresh returns the max of both rungs so a kv-only stamp still forces a poll
 -- when the file write failed.
@@ -53,27 +56,35 @@ local function structurallyEqual(a: any, b: any): boolean
 	return true
 end
 
-function M.storeConfig(cfg: any): boolean
+function M.storeConfig(cfg: any, done: ((landed: boolean, cx: any?) -> ())?): ()
 	pcall(tern.kv.set, "asl/config", cfg)
+	local function fail(): ()
+		if done ~= nil then done(false, nil) end
+	end
 	local path = dataPath("config")
 	if path == "" then
-		return false
+		fail()
+		return
 	end
 	local okEnc, encoded = pcall(tern.json.encode, cfg)
-	if not okEnc then
-		return false
+	if not okEnc or type(encoded) ~= "string" then
+		fail()
+		return
 	end
-	if not pcall(tern.fs.write, path, encoded) then
-		return false
+	local okWrite, awaitable = pcall(tern.fs.write, path, encoded)
+	if not okWrite or type(awaitable) ~= "table" or type((awaitable :: any).next) ~= "function" then
+		fail()
+		return
 	end
-	local saved = readJsonFile(path)
-	if saved == nil then
-		return false
-	end
-	if not structurallyEqual(saved, cfg) then
-		return false
-	end
-	return true
+	(awaitable :: any):next(function(_result: any?, err: string?, cx: any?)
+		if err ~= nil then
+			if done ~= nil then done(false, cx) end
+			return
+		end
+		local saved = readJsonFile(path)
+		local landed = saved ~= nil and structurallyEqual(saved, cfg)
+		if done ~= nil then done(landed, cx) end
+	end)
 end
 function M.readConfig(): any
 	local saved = readJsonFile(dataPath("config"))
@@ -91,23 +102,40 @@ end
 -- produce an equal stamp that the host would ignore as already handled.
 local lastStamp = 0
 
-function M.requestRefresh(): boolean
+function M.requestRefresh(done: ((landed: boolean, cx: any?) -> ())?): ()
 	local stamp = math.max(os.time() * 1000, lastStamp + 1)
 	lastStamp = stamp
 	pcall(tern.kv.set, "asl/refresh-request", stamp)
+	local function fail(): ()
+		if done ~= nil then done(false, nil) end
+	end
 	local path = dataPath("refresh")
 	if path == "" then
-		return false
+		fail()
+		return
 	end
 	local okEnc, encoded = pcall(tern.json.encode, { requestMs = stamp })
-	if not okEnc then
-		return false
+	if not okEnc or type(encoded) ~= "string" then
+		fail()
+		return
 	end
-	if not pcall(tern.fs.write, path, encoded) then
-		return false
+	local okWrite, awaitable = pcall(tern.fs.write, path, encoded)
+	if not okWrite or type(awaitable) ~= "table" or type((awaitable :: any).next) ~= "function" then
+		fail()
+		return
 	end
-	local saved = readJsonFile(path)
-	return saved ~= nil and saved.requestMs == stamp
+	(awaitable :: any):next(function(_result: any?, err: string?, cx: any?)
+		if err ~= nil then
+			if done ~= nil then done(false, cx) end
+			return
+		end
+		local saved: any = readJsonFile(path)
+		if type(saved) == "table" and finite(saved.requestMs) then
+			if done ~= nil then done(saved.requestMs == stamp, cx) end
+		elseif done ~= nil then
+			done(false, cx)
+		end
+	end)
 end
 
 function M.readRefresh(): number?

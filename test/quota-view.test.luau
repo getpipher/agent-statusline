@@ -188,7 +188,7 @@ assert(#v.frame({ revision = 2, state = "ok", groups = {} }, {}, 1000).choices =
 assert(#v.frame(nil, {}, 1000).turns == 0)
 
 -- Bridge: structural read-back over distinct nested tables.
-local stored, registry, counter, tamper = nil, {}, 0, false
+local stored, registry, counter, tamper, failWrite = nil, {}, 0, false, false
 local function deepCopy(vv)
 	if type(vv) ~= "table" then return vv end
 	local out = {}
@@ -209,12 +209,21 @@ getfenv(bridge.storeConfig).tern = {
 		end,
 	},
 	fs = {
-		write = function(path, contents) stored = contents; return true end,
+		write = function(path, contents) stored = contents; return { next = function(_, fn) if failWrite then fn(nil, "boom", nil) else fn(nil, nil, nil) end end } end,
 		read = function(path) return stored end,
 	},
 }
-assert(bridge.storeConfig({ city = "Solo", rotateSubs = { zai = false, nested = { x = 1 } } }))
+local function storeOnce(cfg: any): boolean
+	local landed: boolean? = nil
+	bridge.storeConfig(cfg, function(v) landed = v end)
+	assert(landed ~= nil, "storeConfig done must fire")
+	return landed :: boolean
+end
+assert(storeOnce({ city = "Solo", rotateSubs = { zai = false, nested = { x = 1 } } }))
 tamper = true
-assert(bridge.storeConfig({ city = "Solo", rotateSubs = { zai = false, nested = { x = 1 } } }) == false)
+assert(storeOnce({ city = "Solo", rotateSubs = { zai = false, nested = { x = 1 } } }) == false)
 tamper = false
-assert(bridge.storeConfig({ city = "Solo", rotateSubs = { zai = false, nested = { x = 1 } } }))
+assert(storeOnce({ city = "Solo", rotateSubs = { zai = false, nested = { x = 1 } } }))
+failWrite = true
+assert(storeOnce({ city = "Solo", rotateSubs = { zai = false, nested = { x = 1 } } }) == false)
+failWrite = false

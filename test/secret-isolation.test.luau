@@ -29,11 +29,11 @@ env.tern = {
   kv = { get = function(k) kvGet[#kvGet + 1] = k; return {} end, set = function(k, v) kvSet[#kvSet + 1] = k; return true end },
   fs = {
     read = function(path, ...) opened[#opened + 1] = path; return files[path] end,
-    write = function(path, ...) written[#written + 1] = path; files[path] = (...); return true end,
+    write = function(path, contents) written[#written + 1] = path; files[path] = contents; return { next = function(_, fn) fn(nil, nil, nil) end } end,
   },
   json = { array = function(t) return t or {} end,
-    decode = function(raw) return { city = "Jakarta" } end,
-    encode = function(v) return '{"city":"Jakarta"}' end, null = {} },
+    decode = function(raw) if type(raw) == "string" and raw:sub(1, 8) == "refresh:" then return { requestMs = tonumber(raw:sub(9)) } end return { city = "Jakarta" } end,
+    encode = function(v) if type(v) == "table" and v.requestMs ~= nil then return "refresh:" .. v.requestMs else return '{"city":"Jakarta"}' end end, null = {} },
   ui = { span = function() return {} end, text = function() return {} end, col = function() return {} end, card = function() return {} end, table = function() return {} end, kv = function() return {} end, meter_cell = function() return {} end },
   timer = function() return { cancel = function() end } end,
   chrome = { refresh = function() end, status = function() end, widget = function() end },
@@ -61,9 +61,10 @@ local function assertNoSecretTouch(label)
 end
 local function reset() opened, written, kvSet, kvGet = {}, {}, {}, {} end
 reset(); local _ = bridge.readConfig(); assertNoSecretTouch("startup")
-reset(); local okStore = bridge.storeConfig({ city = "Jakarta" }); assertNoSecretTouch("config")
-assert(okStore, "storeConfig must succeed through the store path")
+reset(); local okStore: boolean? = nil; bridge.storeConfig({ city = "Jakarta" }, function(v) okStore = v end); assertNoSecretTouch("config")
+assert(okStore == true, "storeConfig must succeed through the store path")
 assert(written[#written] == DATA .. "/config.json", "storeConfig must write config.json, got " .. tostring(written[#written]))
 reset(); local _ = bridge.readConfig(); assertNoSecretTouch("debug")
-reset(); local _r = bridge.requestRefresh(); assertNoSecretTouch("refresh")
+reset(); local refreshOk: boolean? = nil; bridge.requestRefresh(function(v) refreshOk = v end); assertNoSecretTouch("refresh")
+assert(refreshOk == true, "requestRefresh must succeed through the file path")
 print("secret-isolation: ok")

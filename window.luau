@@ -349,9 +349,11 @@ tern.chrome.widget("quota", {
 -- widget_action lands here). Truthy return consumes the click.
 tern.on("widget_action", function(ev, cx)
 	if type(ev) == "table" and ev.widget == "quota" and ev.act == "refresh" then
-		if not bridge.requestRefresh() then
-			cx:toast("error", "Refresh request failed — no channel landed")
-		end
+		bridge.requestRefresh(function(landed, cx1)
+			if cx1 ~= nil and not landed then
+				cx1:toast("error", "Refresh request failed — no channel landed")
+			end
+		end)
 		return true
 	end
 	return false
@@ -377,11 +379,15 @@ tern.command({
 	id = "refresh",
 	title = "Refresh",
 	run = function(cx)
-		if bridge.requestRefresh() then
-			cx:toast("info", "Local reread requested — quotas re-read from omp reports, not re-fetched upstream")
-		else
-			cx:toast("error", "Refresh request failed — no channel landed")
-		end
+		bridge.requestRefresh(function(landed, cx1)
+			if cx1 ~= nil then
+				if landed then
+					cx1:toast("info", "Local reread requested — quotas re-read from omp reports, not re-fetched upstream")
+				else
+					cx1:toast("error", "Refresh request failed — no channel landed")
+				end
+			end
+		end)
 	end,
 })
 
@@ -410,16 +416,20 @@ tern.command({
 					cx2:toast("error", "unknown config key")
 					return
 				end
-				local landed = bridge.storeConfig(cfg)
-				local refreshed = bridge.requestRefresh()
-				if landed then
-					cx2:toast("success", key .. " = " .. value)
-				else
-					cx2:toast("error", "Config storage failed — no channel landed")
-				end
-				if not refreshed then
-					cx2:toast("error", "Refresh request failed — no channel landed")
-				end
+				bridge.storeConfig(cfg, function(landed, cx1)
+					if cx1 ~= nil then
+						if landed then
+							cx1:toast("success", key .. " = " .. value)
+						else
+							cx1:toast("error", "Config storage failed — no channel landed")
+						end
+					end
+					bridge.requestRefresh(function(refreshed, cx2)
+						if cx2 ~= nil and not refreshed then
+							cx2:toast("error", "Refresh request failed — no channel landed")
+						end
+					end)
+				end)
 			end)
 		end)
 	end,
@@ -446,8 +456,11 @@ tern.command({
 			if idx > #choices then
 				local cfg: any = bridge.readConfig()
 				local merged = quotaView.merge(cfg, answers)
-				local landed = bridge.storeConfig(merged)
-				if landed then cxN:toast("success", "Rotation updated") else cxN:toast("error", "Rotate storage failed — no channel landed") end
+				bridge.storeConfig(merged, function(landed, cx1)
+					if cx1 ~= nil then
+						if landed then cx1:toast("success", "Rotation updated") else cx1:toast("error", "Rotate storage failed — no channel landed") end
+					end
+				end)
 				return
 			end
 			local provider = choices[idx]
