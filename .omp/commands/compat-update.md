@@ -170,12 +170,12 @@ Verify `tern plugin list` shows the plugin Ready and the archive's pins match th
 
 ## Live-Proof Legs (isolated tmux only)
 
-Traps: always `-f /dev/null` with an isolated socket (`-L <unique-sock>`, fresh `--session-dir`, `capture-pane -p -S -300`, poll ~3 s, first paint ~6–9 s). **Never kill the default socket** — that kills the user's live omp panes. The `TERM_PROGRAM_VERSION` env must go **inside the pane command**, not as a tmux prefix.
+Traps: always `-f /dev/null` with an isolated socket (`-L <unique-sock>`, fresh `--session-dir`, `capture-pane -p -S -300`, poll ~3 s, first paint ~6–9 s). **Never kill the default socket** — that kills the user's live omp panes. The `TERM_PROGRAM=tern` + `TERM_PROGRAM_VERSION` env must go **inside the pane command**, not as a tmux prefix — `TERM_PROGRAM_VERSION` alone does not render the tern segment (0.2.44 close-out: probe with only `TERM_PROGRAM_VERSION` showed `omp … · asl …` but no `· tern <pin>`; adding `TERM_PROGRAM=tern` fixed it).
 
 Legs:
 1. **Baseline** — no Tern env: stamp shows `omp <pin> · asl vNEW`; drift count 0.
-2. **Mismatch** — `TERM_PROGRAM_VERSION=<wrong>` inside the pane command: versions row shows `tern <wrong>` plus the exact `⚠ pins drift: tern <wrong> ≠ <pin> — VERSIONS.md §4`; the drift row expires by ~75–90 s (60 s window anchored at `session_start`, dropped on next 30 s tick) while the stamp persists.
-3. **At-pin** — `TERM_PROGRAM_VERSION=<pin>` inside the pane command: versions row shows `tern <pin>`; `grep -c "pins drift"` = 0 after ≥75 s.
+2. **Mismatch** — `TERM_PROGRAM=tern TERM_PROGRAM_VERSION=<wrong>` inside the pane command: versions row shows `tern <wrong>` plus the exact `⚠ pins drift: tern <wrong> ≠ <pin> — VERSIONS.md §4`; the drift row expires by ~75–90 s (60 s window anchored at `session_start`, dropped on next 30 s tick) while the stamp persists.
+3. **At-pin** — `TERM_PROGRAM=tern TERM_PROGRAM_VERSION=<pin>` inside the pane command: versions row shows `tern <pin>`; `grep -c "pins drift"` = 0 after ≥75 s.
 
 All three legs must pass before the final report.
 
